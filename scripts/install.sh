@@ -12,6 +12,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/JoeMatt/drobo-driverkit/master/scripts/install.sh | bash
 #
 # Run it again to update to the newest version, or to renew the yearly development signing.
+#
+# That needs a PAID Apple Developer Program membership: a free Apple ID ("Personal Team") cannot
+# register the identifiers or get the driver capabilities. --local-signing builds without any
+# Apple account instead, but the result only loads on a Mac with System Integrity Protection
+# turned off (README, "Without a paid developer account").
 # It never lowers a security setting, never talks to the Drobo, and uses sudo only if your
 # account cannot write to /Applications.
 
@@ -39,6 +44,9 @@ Usage: install.sh [options]
   --ref REF        Branch, tag or commit to build (default: master)
   --no-update      Build the source as it is; do not fetch or switch versions
   --build-only     Build and verify, but do not copy to /Applications
+  --local-signing  Build without an Apple Developer account (ad hoc signature). The result
+                   only loads on a Mac with System Integrity Protection turned off; read
+                   "Without a paid developer account" in the README first
   --check          Only check that this Mac has what the build needs
   --yes            Do not pause for confirmation (values must come from flags or a previous run)
   -h, --help       Show this help
@@ -158,6 +166,8 @@ guess_team() {
 
 configure() {
     step "Your Apple Developer details"
+    say "  This needs a paid Apple Developer Program membership (US \$99/year). A free Apple ID"
+    say "  (\"Personal Team\" in Xcode) cannot sign a driver; see --local-signing in --help."
     TEAM="${TEAM:-$(remembered TEAM)}"
     PREFIX="${PREFIX:-$(remembered PREFIX)}"
     PORTAL="$(remembered PORTAL)"
@@ -210,16 +220,44 @@ EOF
     remember
 }
 
+# Without an Apple Developer account there is no team, no registered identifier and no
+# provisioning profile. The build is signed ad hoc ("Sign to Run Locally"), which macOS only
+# accepts for a driver when System Integrity Protection is off.
+configure_local() {
+    step "Local signing (no Apple Developer account)"
+    TEAM=""
+    APP_ID="$(sed -n 's/^ *DROBO_APP_ID: *\([A-Za-z0-9.-]*\) *$/\1/p' "$SOURCE/project.yml" | head -n 1)"
+    [ -n "$APP_ID" ] || die "Could not read DROBO_APP_ID from $SOURCE/project.yml."
+    say "  Ad hoc signature, app identifier $APP_ID"
+    local sip
+    sip="$(csrutil status 2>/dev/null || true)"
+    case "$sip" in
+        *disabled*) say "  ✓ System Integrity Protection is off, which this build needs." ;;
+        *) say "  ! System Integrity Protection is on. This build will not activate until you turn"
+           say "    it off in Recovery. That lowers this Mac's security for everything, not only"
+           say "    for this driver. Read \"Without a paid developer account\" in the README first." ;;
+    esac
+}
+
 build() {
     step "Building and signing (this takes a few minutes)"
     local log="$SOURCE/build/install-build.log"
     mkdir -p "$SOURCE/build"
     (cd "$SOURCE" && xcodegen generate --quiet)
     # Team and identifiers go in as overrides, so project.yml stays untouched and updatable.
+    if [ "$LOCAL" = 1 ]; then
+        # Xcode refuses ad hoc signing for the DriverKit SDK unless told otherwise.
+        set -- CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= AD_HOC_CODE_SIGNING_ALLOWED=YES
+    else
+        set -- -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" DROBO_APP_ID="$APP_ID"
+    fi
     if ! xcodebuild -project "$SOURCE/$PRODUCT.xcodeproj" -scheme DroboHost -configuration Release \
-            -derivedDataPath "$SOURCE/build" -allowProvisioningUpdates \
-            DEVELOPMENT_TEAM="$TEAM" DROBO_APP_ID="$APP_ID" build > "$log" 2>&1; then
+            -derivedDataPath "$SOURCE/build" "$@" build > "$log" 2>&1; then
         grep -E 'error:|Provisioning|entitlement' "$log" | sort -u | head -n 20 >&2 || true
+        if grep -qiE 'personal (development )?team' "$log"; then
+            die "Team $TEAM is a free Apple account (a \"Personal Team\"). Apple does not let free accounts sign a driver: the System Extension and DriverKit capabilities need a paid Apple Developer Program membership. Either join the program (https://developer.apple.com/programs/enroll/) and run this again, or read \"Without a paid developer account\" in the README for the --local-signing route and what it costs in security. Full log: $log"
+        fi
+        [ "$LOCAL" = 1 ] && die "The local-signing build failed. Full log: $log"
         die "The build failed. Signing errors nearly always mean an identifier or capability in the developer portal does not match the list above. Full log: $log"
     fi
     BUILT="$SOURCE/build/Build/Products/Release/$PRODUCT.app"
@@ -243,8 +281,12 @@ verify() {
     codesign --verify --deep --strict "$BUILT" || die "The built app's signature does not verify."
     local item team
     for item in "$BUILT" "$dext" "$helper" "$BUILT/Contents/MacOS/$CLI"; do
-        team="$(signed_field "$item" TeamIdentifier)"
-        [ "$team" = "$TEAM" ] || die "$(basename "$item") is signed by '${team:-nobody}', not team $TEAM."
+        if [ "$LOCAL" = 1 ]; then
+            [ "$(signed_field "$item" Signature)" = adhoc ] || die "$(basename "$item") is not ad hoc signed."
+        else
+            team="$(signed_field "$item" TeamIdentifier)"
+            [ "$team" = "$TEAM" ] || die "$(basename "$item") is signed by '${team:-nobody}', not team $TEAM."
+        fi
         say "  ✓ $(basename "$item")"
     done
     [ "$(signed_field "$helper" Identifier)" = "$APP_ID.helper" ] || die "The privileged helper has the wrong signing identifier."
@@ -278,6 +320,23 @@ install_app() {
     $sudo rm -rf "$previous"
     say "  Installed $dest"
 
+    if [ "$LOCAL" = 1 ]; then
+        cat <<EOF
+
+Done, but this copy is signed ad hoc, so macOS only loads its driver with System Integrity
+Protection off. That is a real reduction in this Mac's security. The steps, and when not to do
+this, are in the README under "Without a paid developer account":
+  https://github.com/JoeMatt/drobo-driverkit#without-a-paid-developer-account
+
+Once SIP is off: eject the Drobo's volumes, open $PRODUCT, click Activate, and switch it on
+under System Settings → General → Login Items & Extensions → Driver Extensions.
+
+Mount, Unmount and Eject from a standard (non-admin) account do not work in this build: the
+privileged helper only serves an app signed by a developer team.
+EOF
+        return 0
+    fi
+
     cat <<EOF
 
 Done. What is left is in the app and System Settings:
@@ -297,7 +356,7 @@ EOF
 }
 
 main() {
-    TEAM="" PREFIX="" SOURCE="" REF="master" UPDATE=1 BUILD_ONLY=0 CHECK_ONLY=0 ASSUME_YES=0
+    TEAM="" PREFIX="" SOURCE="" REF="master" UPDATE=1 BUILD_ONLY=0 CHECK_ONLY=0 ASSUME_YES=0 LOCAL=0
     APP_ID="" PORTAL="" BUILT=""
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -307,6 +366,7 @@ main() {
             --ref)        [ $# -ge 2 ] || die "--ref needs a value"; REF="$2"; shift 2 ;;
             --no-update)  UPDATE=0; shift ;;
             --build-only) BUILD_ONLY=1; shift ;;
+            --local-signing) LOCAL=1; shift ;;
             --check)      CHECK_ONLY=1; shift ;;
             --yes)        ASSUME_YES=1; shift ;;
             -h|--help)    usage; exit 0 ;;
@@ -321,7 +381,7 @@ main() {
     SOURCE="${SOURCE:-$HOME/drobo-driverkit}"
 
     fetch_source
-    configure
+    if [ "$LOCAL" = 1 ]; then configure_local; else configure; fi
     build
     verify
     if [ "$BUILD_ONLY" = 1 ]; then say; say "Built and verified: $BUILT"; exit 0; fi

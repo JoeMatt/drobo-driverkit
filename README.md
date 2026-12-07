@@ -149,8 +149,11 @@ For now, the installation instructions below use development signing on your own
 - An Apple silicon Mac (M1 or later) running macOS 14 or later.
 - A Drobo 8D and a real **Thunderbolt 3** cable (lightning-bolt logo). A plain USB-C cable looks
   the same and will not work.
-- A paid **Apple Developer Program** membership (US $99/year). A free Apple ID is not enough;
-  Apple does not allow driver capabilities on free accounts.
+- A paid **Apple Developer Program** membership (US $99/year). A free Apple ID is not enough:
+  Xcode calls a free account a "Personal Team", and Apple does not let one register the
+  identifiers or use the System Extension and DriverKit capabilities this needs. If that is
+  what you have, read [Without a paid developer account](#without-a-paid-developer-account)
+  before you start.
 - [Xcode](https://apps.apple.com/app/xcode/id497799835) (free, from the Mac App Store).
 - [Homebrew](https://brew.sh) to install one small tool.
 
@@ -168,7 +171,8 @@ It asks for your Team ID and an identifier prefix once, then shows exactly what 
 Apple's developer site (step 3 below, the one part that cannot be scripted) and waits. It
 changes no security setting and uses `sudo` only if your account cannot write to
 Applications. `scripts/install.sh --check` only reports whether your Mac has what it needs;
-`--help` lists the other options. The script has not yet been run end to end by the
+`--help` lists the other options. It needs the paid membership; on a free Apple ID it stops
+at the build and says so. The script has not yet been run end to end by the
 maintainer; the manual steps below do the same thing by hand.
 
 ## Install, step by step
@@ -270,6 +274,62 @@ then plug in the Thunderbolt cable. Its volumes appear in Finder within a few se
 If macOS ever says *"The disk you attached was not readable by this computer"*, click
 **Ignore**. **Never click Initialize**, and do not run First Aid on these disks.
 
+## Without a paid developer account
+
+The steps above fail on a free Apple ID. Xcode stops at step 4 with a message like *Personal
+development teams do not support the System Extension capability*, and the developer site has
+no Certificates, Identifiers & Profiles section to do step 3 in. Nothing in this project can
+change that. You have three choices:
+
+1. **Wait for the notarized download.** Once Apple grants the distribution request (see
+   [Why there is no download yet](#why-there-is-no-download-yet)), nobody will need an account
+   or a build. Watch the repository's releases to hear about it.
+2. **Join the Apple Developer Program** (US $99/year) and follow the steps above. This is the
+   only route that works today with your Mac's security left alone.
+3. **Build with local signing and turn System Integrity Protection off.** Free, but read the
+   rest of this section first.
+
+### Local signing, with System Integrity Protection off
+
+macOS checks a driver's signature and entitlements through System Integrity Protection (SIP).
+With SIP off it stops checking, so a build signed with no account at all ("ad hoc") can load.
+Apple documents this for driver developers and
+[says not to do it on a Mac you care about](https://developer.apple.com/forums/thread/847647):
+SIP protects the whole system, not only drivers, and turning it off removes that protection
+from everything you run. Do not do this on a Mac that holds work or data you cannot lose
+unless you understand that trade.
+
+**This route has not been run by the maintainer.** CI builds it and checks its signatures;
+nobody has yet confirmed that it activates and mounts a Drobo. If you try it, please
+[open an issue](https://github.com/JoeMatt/drobo-driverkit/issues) saying what happened.
+
+1. Build and install. No Team ID, no identifiers, no developer site:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/JoeMatt/drobo-driverkit/master/scripts/install.sh | bash -s -- --local-signing
+   ```
+
+2. Turn SIP off. Shut the Mac down. Hold the power button until "Loading startup options"
+   appears, choose **Options**, then **Utilities → Terminal**, and run:
+
+   ```bash
+   csrutil disable
+   ```
+
+   Confirm, then restart.
+3. Eject the Drobo's volumes, open **DroboDriverKit**, click **Activate**, and switch it on
+   under **System Settings → General → Login Items & Extensions → Driver Extensions**.
+
+If the app will not open or Activate fails with a signature error even with SIP off, Apple's
+engineers say the remaining check is AMFI, and that turning it off "disables virtually all
+codesign verification". This project does not recommend going that far; get a paid account
+or wait for the download instead.
+
+Differences from a team-signed build: Mount, Unmount and Eject do not work from a standard
+(non-admin) account, because the privileged helper only serves an app signed by a developer
+team. There is no yearly expiry. To go back, click **Deactivate**, delete the app, and run
+`csrutil enable` from Recovery the same way.
+
 ## Updating, and the yearly renewal
 
 Apple's development signing lasts one year. When it expires the driver stops loading; repeat
@@ -293,6 +353,7 @@ Administrator accounts are never asked.
 |---|---|
 | The Drobo does not appear under System Information → Thunderbolt | It is the cable, the port, or the Drobo is still starting up. No driver can help until it shows there. |
 | Activate says "will complete after a restart" | Restart the Mac with the Drobo plugged in. |
+| The build fails with "Personal development teams … do not support the System Extension capability" | Your Apple ID is a free account. See [Without a paid developer account](#without-a-paid-developer-account). |
 | Activate fails with an entitlement or signature error | The identifiers in step 3 do not match `project.yml`, or a capability is missing. |
 | The Driver Extensions switch turned itself off | Turn it back on, then unplug and replug the Drobo. |
 | An APFS volume on the Drobo will not mount | Expected while the driver is read-only. |

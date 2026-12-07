@@ -63,5 +63,10 @@ jobs:
           bash -n scripts/install.sh
           scripts/install.sh --check
 
+      # The route for people without a paid developer account: an ad hoc signed build. It is
+      # built and its signatures checked here; it cannot be activated on a runner.
+      - name: Local-signing build
+        run: scripts/install.sh --local-signing --no-update --build-only --yes
+
       - name: Distribution profile gate checks
         run: python3 -m unittest discover -s tests -p 'test_release.py'

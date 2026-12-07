@@ -173,7 +173,16 @@ would refuse to load the extension.
 
 Loading a dext without the entitlements means disabling SIP, and in practice AMFI boot-args
 too (`amfi_get_out_of_my_way=1`, `dk=0x8001`). That is a bigger security reduction than the
-kext you are trying to avoid. **Rejected.**
+kext you are trying to avoid. **Rejected** for the maintainer's Macs.
+
+It is, however, the only route for someone with a free Apple ID. A free account ("Personal
+Team") cannot register bundle identifiers, so it cannot get a provisioning profile carrying
+the System Extension or DriverKit capabilities, and Path A is closed to it. Apple DTS confirms
+both halves in the "free developer account" thread under Sources: build with "Sign to Run
+Locally" (ad hoc), and "disabling SIP should be sufficient, but if that doesn't work,
+disabling AMFI will", with the warning not to do it on a machine you care about.
+`scripts/install.sh --local-signing` makes that ad hoc build, and the README section "Without
+a paid developer account" describes it. Not run on hardware as of 2026-12-07.
 
 ### The existing kext, for comparison
 
@@ -245,6 +254,7 @@ Go with **Path A**. Sequence:
 - [Forum: How to sign a DEXT (DTS)](https://developer.apple.com/forums/thread/809202)
 - [Forum: PCIDriverKit entitlements during development (DTS)](https://developer.apple.com/forums/thread/795835)
 - [Forum: DriverKit entitlement policy clarification for development purposes (DTS)](https://developer.apple.com/forums/thread/818358)
+- [Forum: Develop DriverKit extensions locally with a Free Developer Account (DTS)](https://developer.apple.com/forums/thread/847647)
 - [Forum: dext "Exec format error" with SIP enabled on macOS 26.2](https://developer.apple.com/forums/thread/813880)
 
 Forum answers are from an Apple DTS engineer but are not formal documentation.
