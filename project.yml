@@ -5,10 +5,10 @@ options:
     macOS: "14.0"
 packages:
   # Discovery, pairing and the encrypted channel for managing another Mac's Drobo.
-  # On the pull request branch until that is merged; then pin a release tag here.
+  # Pinned to a commit on master. Move it on purpose, or to a release tag once there is one.
   DriveLink:
     url: https://github.com/JoeMatt/drivelink
-    branch: claude/project-thread-i083a6
+    revision: cb62fbd9da473c93aec3dfe79fa3021ca16d7694
 settings:
   base:
     DEVELOPMENT_TEAM: S32Z3HMYVQ
