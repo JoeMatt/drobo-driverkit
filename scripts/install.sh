@@ -246,7 +246,8 @@ build() {
     (cd "$SOURCE" && xcodegen generate --quiet)
     # Team and identifiers go in as overrides, so project.yml stays untouched and updatable.
     if [ "$LOCAL" = 1 ]; then
-        set -- CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+        # Xcode refuses ad hoc signing for the DriverKit SDK unless told otherwise.
+        set -- CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= AD_HOC_CODE_SIGNING_ALLOWED=YES
     else
         set -- -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" DROBO_APP_ID="$APP_ID"
     fi
@@ -256,6 +257,7 @@ build() {
         if grep -qiE 'personal (development )?team' "$log"; then
             die "Team $TEAM is a free Apple account (a \"Personal Team\"). Apple does not let free accounts sign a driver: the System Extension and DriverKit capabilities need a paid Apple Developer Program membership. Either join the program (https://developer.apple.com/programs/enroll/) and run this again, or read \"Without a paid developer account\" in the README for the --local-signing route and what it costs in security. Full log: $log"
         fi
+        [ "$LOCAL" = 1 ] && die "The local-signing build failed. Full log: $log"
         die "The build failed. Signing errors nearly always mean an identifier or capability in the developer portal does not match the list above. Full log: $log"
     fi
     BUILT="$SOURCE/build/Build/Products/Release/$PRODUCT.app"
