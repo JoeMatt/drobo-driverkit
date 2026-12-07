@@ -1,3 +1,4 @@
+import DriveLink
 import Foundation
 
 /// `drobo`: status from the command line, for shell prompts, tmux/vim status lines, scripts
@@ -29,6 +30,9 @@ commands
   metrics                Prometheus text format, for node_exporter's textfile collector, Telegraf, etc.
   speedtest <name|unit>  write and read speed of a mounted volume that allows writes, in MB/s; --size 1GB|5GB|... (default 1GB).
                          Writes one test file, reads it back and removes it; --json for the numbers alone
+  remote pair|list|revoke|allow
+                         pair with another Mac so the app there can show and manage this Mac's Drobo;
+                         `drobo remote` lists the forms
 
 commands that change the Drobo (each prints what it would do and stops unless --yes-really is given;
 all refuse while any Drobo volume is mounted)
@@ -485,6 +489,10 @@ func fail(_ message: String) -> Never {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+// Pairing with another Mac is the DriveLink package's own command.
+if arguments.first == "remote" {
+    RemoteCommand.main(Array(arguments.dropFirst()), tool: "drobo")
+}
 var json = false
 var short = false
 var watch: Double?
