@@ -15,6 +15,18 @@ enum PrivilegedHelper {
         case unavailable
     }
 
+    static var registrationStatus: String {
+        guard let appIdentifier = Bundle.main.bundleIdentifier else { return "Unavailable" }
+        let plistName = appIdentifier + DroboHelperIdentity.suffix + ".plist"
+        switch SMAppService.daemon(plistName: plistName).status {
+        case .enabled: return "Enabled"
+        case .notRegistered: return "Not registered"
+        case .requiresApproval: return "Waiting for administrator approval"
+        case .notFound: return "Missing from this app"
+        @unknown default: return "Unknown"
+        }
+    }
+
     /// Runs one diskutil verb on the given disks as root. Returns nil on success.
     static func diskutil(_ verb: String, disks: [String]) -> String? {
         switch viaHelper(verb, disks) {

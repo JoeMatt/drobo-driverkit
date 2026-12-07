@@ -146,6 +146,10 @@ Nothing in the "unknown" rows is guessed into code. Each needs a reference (Drob
 requests, or a field observed on hardware and recorded in protocol notes section 11) before it is
 decoded.
 
+## Driver setup
+
+The app can report installed driver versions, approval and removal state, report the volume helper’s registration, and open the relevant System Settings pane. Hardware verification of this setup flow is pending.
+
 ## Distribution packaging
 
 | Feature | Status |

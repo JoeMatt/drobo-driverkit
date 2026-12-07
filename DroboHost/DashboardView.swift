@@ -797,6 +797,18 @@ struct ContentView: View {
                     Text("Not running").font(Theme.text(12.5)).foregroundStyle(Theme.secondary)
                 }
                 Rectangle().fill(Theme.hairline).frame(height: 1)
+                Text(model.driverState)
+                    .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                HStack {
+                    Button("Refresh Driver Status") { model.checkStatus() }
+                    if model.needsApproval {
+                        Button("Open Driver Extension Settings") { model.openApprovalSettings() }
+                    }
+                }
+                if !model.helperState.isEmpty {
+                    Text("Volume helper: \(model.helperState)")
+                        .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                }
                 Text(model.status)
                     .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -808,6 +820,7 @@ struct ContentView: View {
                 }
                 .disabled(model.busy)
             }
+            .onAppear { model.checkStatus() }
         }
     }
 
