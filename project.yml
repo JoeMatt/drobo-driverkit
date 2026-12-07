@@ -8,7 +8,7 @@ packages:
   # Pinned to a commit on master. Move it on purpose, or to a release tag once there is one.
   DriveLink:
     url: https://github.com/JoeMatt/drivelink
-    revision: cb62fbd9da473c93aec3dfe79fa3021ca16d7694
+    revision: f456fffba08a1a6cfbb4758b65586c77fa3b2ecd
 settings:
   base:
     DEVELOPMENT_TEAM: S32Z3HMYVQ

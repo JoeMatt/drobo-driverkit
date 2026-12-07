@@ -936,6 +936,39 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
 
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DroboDriverKit", category: "host")
 
+    @Published private(set) var driverState = "Status has not been checked."
+    @Published private(set) var needsApproval = false
+    private var statusRequest: OSSystemExtensionRequest?
+
+    func checkStatus() {
+        guard statusRequest == nil else { return }
+        let request = OSSystemExtensionRequest.propertiesRequest(forExtensionWithIdentifier: Self.driverIdentifier, queue: .main)
+        statusRequest = request
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    func openApprovalSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
+        guard request === statusRequest else { return }
+        statusRequest = nil
+        needsApproval = properties.contains { $0.isAwaitingUserApproval }
+        let entries = properties.map { item in
+            let state: String
+            if item.isUninstalling { state = "Removing" }
+            else if item.isAwaitingUserApproval { state = "Waiting for approval" }
+            else if item.isEnabled { state = "Enabled" }
+            else { state = "Disabled" }
+            return "\(item.bundleShortVersion) (\(item.bundleVersion)): \(state)"
+        }
+        driverState = entries.isEmpty ? "Driver is not registered." : entries.joined(separator: "\n")
+    }
+
     func activate() {
         submit(.activationRequest(forExtensionWithIdentifier: Self.driverIdentifier, queue: .main),
                label: "Activation")
@@ -963,11 +996,14 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
     }
 
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        needsApproval = true
         status = "Waiting for approval in System Settings → General → Login Items & Extensions → Driver Extensions."
     }
 
     func request(_ request: OSSystemExtensionRequest,
                  didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        guard request !== statusRequest else { return }
+        checkStatus()
         busy = false
         switch result {
         case .completed:
@@ -980,6 +1016,11 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        if request === statusRequest {
+            statusRequest = nil
+            driverState = "Could not read driver status. \(error.localizedDescription)"
+            return
+        }
         busy = false
         let nsError = error as NSError
         status = "Failed: \(nsError.localizedDescription) (\(nsError.domain) \(nsError.code))"

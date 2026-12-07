@@ -1,0 +1,17 @@
+name: Driver or device compatibility
+description: Report driver activation, detection or device compatibility
+body:
+  - type: textarea
+    id: setup
+    attributes:
+      label: "Test setup"
+      description: "Include the dock or bridge model, connection type, macOS version, driver version, and whether the volume appears in Disk Utility."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "Observed behavior"
+      description: "Include the steps that produce this result and what you expected."
+    validations:
+      required: true
