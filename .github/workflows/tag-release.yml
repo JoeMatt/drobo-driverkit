@@ -6,15 +6,26 @@ name: Release page
 # other Macs will load needs Apple's distribution grants; when those exist, the manual
 # "Release (Developer ID, notarized draft)" workflow builds the DMG, and its files can be
 # added to the release this workflow made.
+# The "Nightly release" workflow calls this one with the tag it has just pushed, because a tag
+# pushed by a workflow does not start other workflows.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing tag vX.Y.Z to publish
+        required: true
+        type: string
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-page-${{ github.ref }}
+  group: release-page-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -23,12 +34,14 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
 
       - name: Tag matches the project version
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           grep -q "MARKETING_VERSION: \"$version\"" project.yml || {
-            echo "Tag $GITHUB_REF_NAME does not match MARKETING_VERSION in project.yml" >&2
+            echo "Tag $TAG does not match MARKETING_VERSION in project.yml" >&2
             exit 1
           }
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -77,10 +90,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "DroboDriverKit $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "DroboDriverKit $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           elif [ -f "docs/releases/$VERSION.md" ]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "DroboDriverKit $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" --verify-tag --title "DroboDriverKit $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "DroboDriverKit $VERSION" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" --verify-tag --title "DroboDriverKit $VERSION" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
           fi

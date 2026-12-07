@@ -1,0 +1,51 @@
+name: Nightly release
+
+# Every night: when master has commits that the latest version tag does not, raise the version
+# in project.yml, tag it and publish the release page. Nothing happens on a night with no new
+# commits, or while the Build workflow has not passed for the newest commit.
+# Run it by hand to release now, or to raise the minor or major number instead of the patch.
+# A version already raised by hand in project.yml is tagged as it is.
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        required: true
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag when there are new commits
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: bash scripts/nightly-tag.sh
+
+  publish:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/tag-release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
