@@ -63,7 +63,8 @@ jobs:
 
           There is no ready-made download yet. Apple has to grant the driver's distribution
           entitlements before a notarized copy will load on other Macs, so for now you build it
-          once, signed with your own Apple Developer account:
+          once, signed with your own paid Apple Developer Program account (a free Apple ID cannot
+          sign a driver):
 
               curl -fsSL https://raw.githubusercontent.com/JoeMatt/drobo-driverkit/master/scripts/install.sh | bash
 
