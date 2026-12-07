@@ -453,6 +453,8 @@ backup, and use it at your own risk. Licensed under the [MIT License](LICENSE).
 
 Three Mac storage tools that work together. Each one works alone. Installed together, Drive Manager shows SMART health from USBSmart and bay, alert and history data from Drobo DriverKit.
 
+With remote access enabled, Drobo DriverKit uses [DriveLink](https://github.com/JoeMatt/drivelink) to manage a Drobo attached to a paired Mac on the local network.
+
 | Tool | What it does | Links |
 | --- | --- | --- |
 | **Drive Manager** | Every drive, the port and hub it is on, its volumes, speed and free space. Verified copies between drives. | [Project page](https://joemattiello.dev/DriveManager/) · [Source](https://github.com/JoeMatt/DriveManager) |
