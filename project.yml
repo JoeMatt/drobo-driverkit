@@ -5,10 +5,11 @@ options:
     macOS: "14.0"
 packages:
   # Discovery, pairing and the encrypted channel for managing another Mac's Drobo.
-  # Pinned to a commit on master. Move it on purpose, or to a release tag once there is one.
+  # Any 0.1.x release. A DriveLink change that breaks the API comes out as a new minor version,
+  # so move this line on purpose when that happens.
   DriveLink:
     url: https://github.com/JoeMatt/drivelink
-    revision: f456fffba08a1a6cfbb4758b65586c77fa3b2ecd
+    minorVersion: 0.1.0
 settings:
   base:
     DEVELOPMENT_TEAM: S32Z3HMYVQ
