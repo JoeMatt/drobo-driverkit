@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import DriveLink
 import SwiftUI
 import SystemExtensions
 import os.log
@@ -12,11 +13,21 @@ import os.log
 @main
 struct DroboHostApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var dashboard = DashboardModel()
+    /// This Mac's own Drobo. Always running, whichever Mac the window is showing.
+    @StateObject private var local: DashboardModel
+    @StateObject private var remote: RemoteCoordinator
+    /// What the window and menu bar show: this Mac's Drobo, or a paired Mac's.
+    private var dashboard: DashboardModel { remote.current }
     @StateObject private var updates = UpdateChecker()
     @StateObject private var commandLine = CommandLineTool()
     @AppStorage("showMenuBarItem") private var showMenuBarItem = true
     @AppStorage("updateChannel") private var updateChannel = UpdateChannel.release.rawValue
+
+    init() {
+        let local = DashboardModel()
+        _local = StateObject(wrappedValue: local)
+        _remote = StateObject(wrappedValue: RemoteCoordinator(local: local))
+    }
 
     var body: some Scene {
         Window("Drobo", id: "main") {
@@ -30,6 +41,7 @@ struct DroboHostApp: App {
                 }
             }
                 .environmentObject(dashboard)
+                .environmentObject(remote)
                 .environmentObject(updates)
                 .environmentObject(commandLine)
                 .onAppear { updates.check(UpdateChannel(rawValue: updateChannel) ?? .off) }
@@ -51,16 +63,23 @@ struct DroboHostApp: App {
         MenuBarExtra(isInserted: $showMenuBarItem) {
             MenuBarPanel()
                 .environmentObject(dashboard)
+                .environmentObject(remote)
                 .environmentObject(updates)
                 .environmentObject(commandLine)
         } label: {
-            Image(systemName: dashboard.menuBarSymbol)
+            MenuBarLabel(model: dashboard)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
-            PreferencesView()
+            TabView {
+                PreferencesView().tabItem { Label("General", systemImage: "gearshape") }
+                RemoteSettingsView(appName: "Drobo DriverKit", hosting: remote.hosting, machines: remote.machines)
+                    .frame(width: 500, height: 480)
+                    .tabItem { Label("Other Macs", systemImage: "network") }
+            }
                 .environmentObject(dashboard)
+                .environmentObject(remote)
                 .environmentObject(updates)
                 .environmentObject(commandLine)
         }
@@ -258,9 +277,25 @@ final class DashboardModel: ObservableObject {
     @Published var pendingWritable: Set<Int> = []
     @Published var busy = false
 
-    /// History for the Events and Performance tabs. Demo mode never touches the saved log.
-    let events = EventLog(persist: Demo.scenario == nil)
-    let bays = BayHistory(persist: Demo.scenario == nil)
+    /// The other Mac's name when this model shows that Mac's Drobo (see Remote.swift). Such a
+    /// model reads no driver and sends nothing itself: its state arrives over the network and
+    /// every action is handed to the other Mac's own model, which applies its usual checks.
+    let mirrorOf: String?
+    /// Hands an action to the other Mac. Nil while there is no connection.
+    var sendRemote: ((RemoteDroboAction) -> Void)?
+    /// Called at the end of every poll, so connected Macs can be sent the new state.
+    var onRefresh: (() -> Void)?
+    /// Changes when the histories change, so a mirroring Mac knows to fetch them again.
+    private(set) var historyStamp = 0
+    /// Mirror only: the other Mac's last message, and whether its speed test has been seen running.
+    var mirrorHostMessage = ""
+    var mirrorSpeedSeen = false
+
+    /// History for the Events and Performance tabs. Demo mode and mirrors never touch the saved log.
+    let events: EventLog
+    let bays: BayHistory
+    /// The Drobo's own log as the driver returned it, kept for a mirroring Mac to parse.
+    private(set) var droboLogData: Data?
     /// The Drobo's own event log, newest first, as last read through the driver.
     @Published var droboLog: [DroboLogEntry] = []
     @Published var droboLogStatus = ""
@@ -318,7 +353,15 @@ final class DashboardModel: ObservableObject {
         refresh()
     }
 
-    init() {
+    init(mirrorOf: String? = nil) {
+        self.mirrorOf = mirrorOf
+        let persist = Demo.scenario == nil && mirrorOf == nil
+        events = EventLog(persist: persist)
+        bays = BayHistory(persist: persist)
+        if let mirrorOf {
+            message = "Connecting to \(mirrorOf)…"
+            return
+        }
         DroboMonitor.elevatedDiskutil = PrivilegedHelper.diskutil
         events.onChanges = { Alerts.deliver($0) }
         bays.onHeadline = { [weak self] headline, advice in self?.events.add(.warning, headline, advice)
@@ -373,6 +416,10 @@ final class DashboardModel: ObservableObject {
             }
             return
         }
+
+        // A mirror's state arrives from the other Mac (apply(_:) in Remote.swift).
+        guard mirrorOf == nil else { return }
+        defer { onRefresh?() }
 
         let now = Date()
         let latest = DroboMonitor.snapshot()
@@ -457,7 +504,16 @@ final class DashboardModel: ObservableObject {
 
     var writableChanged: Bool { pendingWritable != Set(luns.filter(\.writable).map(\.id)) }
 
+    /// True when this model mirrors another Mac, in which case the action has been handed to
+    /// that Mac (or there is no connection to hand it to) and nothing is to be done here.
+    private func forwarded(_ action: @autoclosure () -> RemoteDroboAction) -> Bool {
+        guard let mirrorOf else { return false }
+        if let sendRemote { sendRemote(action()) } else { message = "Not connected to \(mirrorOf)." }
+        return true
+    }
+
     func ejectAll(then next: (() -> Void)? = nil) {
+        if forwarded(.ejectAll) { return }
         message = "Ejecting…"
         DroboMonitor.ejectAll { [weak self] failures in
             guard let self else { return }
@@ -473,6 +529,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func setMounted(_ mounted: Bool, lun: DroboLUN) {
+        if forwarded(.setMounted(mounted, unit: lun.id)) { return }
         guard let bsd = lun.bsdName else { return }
         busy = true
         message = mounted ? "Mounting…" : "Unmounting…"
@@ -540,6 +597,13 @@ final class DashboardModel: ObservableObject {
         state.writeSpeed = nil
         state.failure = nil
         speedTest = state
+        if mirrorOf != nil {
+            mirrorSpeedSeen = false
+            // The other Mac runs the test on its own volume; progress comes back with its state.
+            let unit = volumes.first { $0.id == state.url }?.lun ?? -1
+            _ = forwarded(.speedStart(unit: unit, megabytes: megabytes))
+            return
+        }
         let cancel = DroboMonitor.SpeedTestCancel()
         speedTestCancel = cancel
         let url = state.url
@@ -569,9 +633,14 @@ final class DashboardModel: ObservableObject {
         }
     }
 
-    func stopSpeedTest() { speedTestCancel?.cancel() }
+    func stopSpeedTest() {
+        if forwarded(.speedStop) { return }
+        speedTestCancel?.cancel()
+    }
 
     func closeSpeedTest() {
+        // Also closes the sheet the test opened on the other Mac.
+        if mirrorOf != nil, speedTest != nil, sendRemote != nil { _ = forwarded(.speedStop) }
         speedTestCancel?.cancel()
         speedTest = nil
     }
@@ -586,6 +655,7 @@ final class DashboardModel: ObservableObject {
             message = "Not available in the demo."
             return
         }
+        if forwarded(.format(unit: lun.id, name: name, fileSystem: fileSystem.rawValue)) { return }
         busy = true
         message = "Preparing \(name)…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -604,6 +674,8 @@ final class DashboardModel: ObservableObject {
     /// Second step, from the sheet, once the serial number has been typed.
     func confirmVolume(_ action: DroboVolumeAction, typedSerial: String) {
         volumeRequest = nil
+        // The other Mac checks the serial number against its own Drobo, and the blockers again.
+        if forwarded(.volume(action, serial: typedSerial)) { return }
         let latest = DroboMonitor.snapshot()
         guard DroboMonitor.serialMatches(typedSerial, snapshot: latest) else {
             message = "\(action.label): the serial number did not match. Nothing was sent."
@@ -624,6 +696,7 @@ final class DashboardModel: ObservableObject {
     /// Blink the lights so the unit can be told apart. Needs driver 0.27.0 or later: earlier
     /// drivers framed this command wrongly and it made the 8D hang (protocol notes 11.8, 11.14).
     func blink() {
+        if forwarded(.blink) { return }
         guard systemOperationAllowed else { return }
         command(.blink, label: "Blink lights")
     }
@@ -640,6 +713,7 @@ final class DashboardModel: ObservableObject {
     /// picks it up when it is in.
     func readDroboLog() {
         guard Demo.scenario == nil else { return }
+        if forwarded(.readLog) { return }
         guard snapshot.commandFormat >= 4 else {
             droboLogStatus = "Reading the Drobo's log needs driver 0.29.0 or later. Press Activate on the Advanced tab first."
             return
@@ -714,11 +788,14 @@ final class DashboardModel: ObservableObject {
         droboLogAutomatic = false
         droboLogLastCheck = Date()
         droboLogLoadedLength = latest.eventLogLength
+        historyStamp &+= 1
+        droboLogData = nil
         guard latest.eventLogLength > 0, let data = DroboLog.fetch(length: latest.eventLogLength) else {
             droboLog = []
             droboLogStatus = "The Drobo answered with an empty log."
             return
         }
+        droboLogData = data
         droboLog = DroboLog.newestFirst(DroboLog.parse(data))
         droboLogStatus = droboLog.isEmpty
             ? "The Drobo answered (\(data.count) bytes) but no line was in the expected format. Save diagnostics and report it."
@@ -730,12 +807,14 @@ final class DashboardModel: ObservableObject {
     }
 
     func readDimLevel() {
+        if forwarded(.readDim) { return }
         guard snapshot.dimmingAvailable, snapshot.healthAvailable else { return }
         _ = DroboMonitor.send(.getDim)
     }
 
     /// Sets the LED dim level, 0 (brightest) to 9, then reads it back.
     func setDimLevel(_ level: Int) {
+        if forwarded(.setDim(level)) { return }
         guard snapshot.dimmingAvailable else {
             message = "LED brightness needs driver 0.28.0 or later. Press Activate on the Advanced tab first."
             return
@@ -746,6 +825,7 @@ final class DashboardModel: ObservableObject {
 
     /// Ejects everything, then asks the Drobo to restart.
     func restart() {
+        if forwarded(.restart) { return }
         guard systemOperationAllowed else { return }
         busy = true
         ejectAll { [weak self] in
@@ -755,11 +835,13 @@ final class DashboardModel: ObservableObject {
     }
 
     func rename(to name: String) {
+        if forwarded(.rename(name)) { return }
         command(.rename, argument: UInt32(Date().timeIntervalSince1970), name: name, label: "Rename")
     }
 
     /// Changes dual disk redundancy and the spin-down delay, keeping the Drobo's other flags.
     func setOptions(dualRedundancy: Bool, spinDownMinutes: Int) {
+        if forwarded(.setOptions(dualRedundancy: dualRedundancy, spinDownMinutes: spinDownMinutes)) { return }
         var flags = UInt32(truncatingIfNeeded: snapshot.optionFlags) & 0xFFFC
         if dualRedundancy { flags |= 0x1 }
         if spinDownMinutes > 0 { flags |= 0x2 }
@@ -769,6 +851,7 @@ final class DashboardModel: ObservableObject {
     /// Puts the Drobo-style Finder icon on a volume, or takes it off. Writes to the volume, so
     /// only where writing is allowed.
     func setFinderIcon(_ on: Bool, lun: DroboLUN) {
+        if forwarded(.finderIcon(on, unit: lun.id)) { return }
         guard lun.writable, let volume = volumes.first(where: { $0.lun == lun.id }) else {
             message = "Allow writes on the volume first: its Finder icon is a file stored on the volume."
             return
@@ -780,6 +863,7 @@ final class DashboardModel: ObservableObject {
 
     /// Runs the write self-test on the first mounted volume that allows writing.
     func writeTest() {
+        if forwarded(.writeTest) { return }
         guard let lun = luns.first(where: { $0.writable && $0.isMounted }),
               let volume = volumes.first(where: { $0.lun == lun.id }) else {
             message = "Allow writes on a mounted volume first."
@@ -798,6 +882,7 @@ final class DashboardModel: ObservableObject {
 
     /// Ejects everything, then asks the Drobo to flush its caches and power down.
     func shutDown() {
+        if forwarded(.shutDown) { return }
         guard systemOperationAllowed else { return }
         busy = true
         ejectAll { [weak self] in
@@ -809,6 +894,7 @@ final class DashboardModel: ObservableObject {
     /// Ejects everything, then tells the driver which volumes may be written. The driver
     /// re-announces the disks so macOS picks up the change.
     func applyWritable() {
+        if forwarded(.applyWritable(units: pendingWritable.sorted())) { return }
         busy = true
         let mask = pendingWritable.reduce(UInt32(0)) { $0 | (1 << UInt32($1)) }
         ejectAll { [weak self] in

@@ -105,6 +105,28 @@ The exit status is 0 when healthy, 1 for a warning or a rebuild, 2 when the Drob
 attention and 3 when it is not connected, so `drobo >/dev/null || notify` works in scripts.
 `--demo healthy` or `--demo rebuilding` prints made-up data without a Drobo.
 
+## A Drobo on another Mac
+
+The app can show and manage the Drobo attached to another Mac on your network, such as a
+headless Mac in a closet. Drobo DriverKit must be open on both Macs. This is new and has not
+yet been run between two Macs.
+
+1. On the Mac with the Drobo, open Settings → Other Macs, turn on **Allow paired Macs to manage
+   Drobo DriverKit on this Mac** and click **Pair a Mac…**. Over SSH, `drobo remote pair` does
+   the pairing step.
+2. On the Mac you are sitting at, open Settings → Other Macs and click **Pair…** next to the
+   first Mac. It shows an 8-digit code; type it here.
+3. Back on the first Mac, finish pairing, but only if the second Mac says the code matched.
+
+A menu at the top of the window and of the menu bar panel then chooses between this Mac and the
+paired one. Everything in the window works on the chosen Mac's Drobo, including mounting,
+write switches, restart, and volume create, delete and reset. The Mac with the Drobo makes every
+check itself (the typed serial number, mounted volumes, driver version) and logs each action it
+is asked for. Activating the driver, the login item and notifications stay with each Mac.
+
+Remote management is off until you turn it on, and only paired Macs can connect. `drobo remote
+list`, `revoke` and `allow` manage pairings and an optional address allow-list.
+
 ## Alerts and diagnostics
 
 With notifications on (Settings), the app tells you when a status warning appears or clears, a

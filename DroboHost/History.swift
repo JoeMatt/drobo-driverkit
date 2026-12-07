@@ -64,6 +64,12 @@ final class EventLog: ObservableObject {
         save()
     }
 
+    /// Replaces the list with another Mac's. Only for a log that is not saved.
+    func mirror(_ theirs: [DroboEvent]) {
+        guard !persist else { return }
+        events = Array(theirs.prefix(limit))
+    }
+
     private func save() {
         guard persist, let url = Self.fileURL else { return }
         let encoder = JSONEncoder()
@@ -183,7 +189,7 @@ final class EventLog: ObservableObject {
 }
 
 /// One point of performance history.
-struct PerformanceSample: Identifiable {
+struct PerformanceSample: Identifiable, Codable {
     let date: Date
     let readRate: Double            // bytes per second
     let writeRate: Double
@@ -218,6 +224,13 @@ final class PerformanceHistory: ObservableObject {
             }
             bucket = (date, readRate, writeRate, 1)
         }
+    }
+
+    /// Replaces the history with another Mac's.
+    func mirror(recent: [PerformanceSample], minutes: [PerformanceSample]) {
+        self.recent = Array(recent.suffix(recentLimit))
+        self.minutes = Array(minutes.suffix(minuteLimit))
+        bucket = nil
     }
 
     /// Samples covering the last `seconds`, from whichever series has the right resolution.

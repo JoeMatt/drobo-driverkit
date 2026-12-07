@@ -9,7 +9,7 @@ import IOKit
 /// `DroboHealth`; its own counters are under `DroboStatus`. Page layouts follow the open-source
 /// drobo-utils project. Everything on the wire is big-endian.
 
-struct DroboSlot: Identifiable {
+struct DroboSlot: Identifiable, Codable {
     let id: Int
     let physicalBytes: UInt64
     let statusCode: UInt8
@@ -84,7 +84,7 @@ struct DroboSlot: Identifiable {
     }
 }
 
-struct DroboVolume: Identifiable {
+struct DroboVolume: Identifiable, Codable {
     let id: URL
     let name: String
     let totalBytes: Int64
@@ -95,7 +95,7 @@ struct DroboVolume: Identifiable {
 }
 
 /// One logical unit as the Drobo presents it, with the mounted volume on it if there is one.
-struct DroboLUN: Identifiable {
+struct DroboLUN: Identifiable, Codable {
     let id: Int
     let bytes: UInt64
     /// Names of the mounted volumes on this unit (empty when nothing is mounted).
@@ -121,7 +121,7 @@ struct DroboLUN: Identifiable {
 }
 
 /// One entry of the Drobo's volume list (management page 0x07, protocol notes 11.26).
-struct DroboVolumeRecord: Equatable {
+struct DroboVolumeRecord: Equatable, Codable {
     let unit: Int
     let bytes: UInt64
     let partitionScheme: Int
@@ -152,7 +152,7 @@ struct DroboVolumeRecord: Equatable {
 }
 
 /// A change to the Drobo's volumes. Every one of them goes through `DroboMonitor.runVolume`.
-enum DroboVolumeAction: Equatable {
+enum DroboVolumeAction: Equatable, Codable {
     /// A new volume of this many bytes. It is thin: the size is what the Mac sees, not space set aside.
     case create(bytes: UInt64)
     /// Deletes the volume on this unit and everything stored in it.
@@ -248,14 +248,14 @@ enum DroboVolumeCommand: UInt32 {
 }
 
 /// The driver's own timing for one size class of block request.
-struct DroboLatency: Identifiable {
+struct DroboLatency: Identifiable, Codable {
     let id: String              // "4 KB", "64 KB", ...
     let count: UInt64
     let averageMicroseconds: UInt64
     let maxMicroseconds: UInt64
 }
 
-struct DroboSnapshot {
+struct DroboSnapshot: Codable {
     var driverPresent = false
     var stage = ""
     var ready = false
@@ -1094,13 +1094,13 @@ enum DroboMonitor {
 
     /// What one run of the speed test measured, in megabytes (10^6 bytes) per second, the unit
     /// disk speed tests usually show.
-    struct SpeedTestResult: Equatable {
+    struct SpeedTestResult: Equatable, Codable {
         let bytes: Int
         let writeSpeed: Double
         let readSpeed: Double
     }
 
-    enum SpeedTestPhase { case writing, reading }
+    enum SpeedTestPhase: String, Codable { case writing, reading }
 
     /// Lets the person stop a test that is running on another thread.
     final class SpeedTestCancel: @unchecked Sendable {

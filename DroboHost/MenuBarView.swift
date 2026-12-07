@@ -66,6 +66,7 @@ struct MenuBarPanel: View {
     var body: some View {
         let snapshot = dashboard.snapshot
         VStack(alignment: .leading, spacing: 12) {
+            MachinePicker()
             header
             if snapshot.ready {
                 capacity

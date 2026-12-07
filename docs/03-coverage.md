@@ -139,6 +139,7 @@ publishes its raw bytes under `DroboHealth`.
 | Events log | the Drobo's own log: no reference | **unknown**. The Events tab instead records changes the app sees between polls (alerts, drive states, restarts, mounts) |
 | Scans | same | **unknown** |
 | Performance history | sampled by the app from the counters above | shown (Performance): last hour per poll, last 24 hours per minute, in memory only |
+| The Drobo on another Mac | no Drobo protocol: the app on the Mac with the Drobo serves its state and runs the actions, over a paired, encrypted connection ([DriveLink](https://github.com/JoeMatt/drivelink)) | implemented, unverified: compiles; not run between two Macs or on hardware. A menu in the window and the menu bar panel chooses the Mac; every action is re-checked by the Mac with the Drobo |
 | Several Drobos in one window | app reads the first controller only | not implemented, backlog item 11 |
 
 Nothing in the "unknown" rows is guessed into code. Each needs a reference (Drobo Dashboard's own

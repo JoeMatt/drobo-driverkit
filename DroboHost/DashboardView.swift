@@ -167,7 +167,10 @@ struct ContentView: View {
                 }
             }
             Spacer()
-            if snapshot.ready { statusPill }
+            VStack(alignment: .trailing, spacing: 8) {
+                MachinePicker()
+                if snapshot.ready { statusPill }
+            }
         }
         .padding(.horizontal, 6).padding(.bottom, 4)
     }
