@@ -160,19 +160,45 @@ fetch_source() {
     say "  Building $(git -C "$SOURCE" describe --tags --always 2>/dev/null || echo 'the source as it is') in $SOURCE"
 }
 
-# Team ID of an Apple Development certificate already in the keychain, as a suggestion.
+# A Team ID to suggest: the team of a signing identity this Mac can actually use, otherwise of
+# any Apple Development certificate in the keychain (which may be expired or lack its key).
 guess_team() {
+    local team
+    team="$(identity_teams | head -n 1 || true)"
+    if [ -n "$team" ]; then printf '%s\n' "$team"; return 0; fi
     security find-certificate -c "Apple Development" -p 2>/dev/null \
         | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
         | sed -n 's/^ *organizationalUnitName *= *\([A-Z0-9]\{10\}\)$/\1/p' | head -n 1 || true
 }
 
-# True on the maintainer's own Mac: its keychain holds a signing identity Apple issued to the
-# project's team. The team ID in an identity's name comes from the certificate.
+# Team IDs of the signing identities in the keychain, one per line. The team is the certificate's
+# organizational unit. The ID in an identity's display name is no use here: on an Apple
+# Development certificate it names the individual developer, not the team.
+identity_teams() {
+    local hashes certificates hash
+    hashes="$(security find-identity -v -p codesigning 2>/dev/null \
+        | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' || true)"
+    [ -n "$hashes" ] || return 0
+    certificates="$(security find-certificate -a -Z -p 2>/dev/null || true)"
+    for hash in $hashes; do
+        printf '%s\n' "$certificates" \
+            | awk -v want="$hash" '
+                /^SHA-1 hash: /               { keep = ($3 == want) }
+                keep && /-----BEGIN CERTIFICATE-----/ { printing = 1 }
+                printing                      { print }
+                printing && /-----END CERTIFICATE-----/ { exit }' \
+            | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
+            | sed -n 's/^ *organizationalUnitName *= *\([A-Z0-9]\{10\}\)$/\1/p' | head -n 1 || true
+    done
+}
+
+# True on the maintainer's own Mac: its keychain holds a signing identity, with its private
+# key, that Apple issued to the project's team.
 maintainer_mac() {
-    local identities
-    identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-    case "$identities" in *"($MAINTAINER_TEAM)\""*) return 0 ;; esac
+    local team
+    for team in $(identity_teams); do
+        [ "$team" = "$MAINTAINER_TEAM" ] && return 0
+    done
     return 1
 }
 
