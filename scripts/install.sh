@@ -28,6 +28,9 @@ HELPER="DroboHelper"
 CLI="drobo"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/drobo-driverkit"
 CONFIG="$CONFIG_DIR/install.env"
+# The project's own team and identifier prefix. Nobody else can sign with them.
+MAINTAINER_TEAM="S32Z3HMYVQ"
+MAINTAINER_PREFIX="com.joemattiello"
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -164,6 +167,15 @@ guess_team() {
         | sed -n 's/^ *organizationalUnitName *= *\([A-Z0-9]\{10\}\)$/\1/p' | head -n 1 || true
 }
 
+# True on the maintainer's own Mac: its keychain holds a signing identity Apple issued to the
+# project's team. The team ID in an identity's name comes from the certificate.
+maintainer_mac() {
+    local identities
+    identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+    case "$identities" in *"($MAINTAINER_TEAM)\""*) return 0 ;; esac
+    return 1
+}
+
 configure() {
     step "Your Apple Developer details"
     say "  This needs a paid Apple Developer Program membership (US \$99/year). A free Apple ID"
@@ -171,6 +183,17 @@ configure() {
     TEAM="${TEAM:-$(remembered TEAM)}"
     PREFIX="${PREFIX:-$(remembered PREFIX)}"
     PORTAL="$(remembered PORTAL)"
+
+    # The maintainer's Mac needs no questions: the project's team, its prefix, and identifiers
+    # that are already registered. A different --team or --prefix still wins.
+    if maintainer_mac \
+        && { [ -z "$PREFIX" ] || [ "$PREFIX" = "$MAINTAINER_PREFIX" ]; } \
+        && { [ -z "$TEAM" ] || [ "$TEAM" = "$MAINTAINER_TEAM" ]; }; then
+        TEAM="$MAINTAINER_TEAM"
+        PREFIX="$MAINTAINER_PREFIX"
+        PORTAL="$TEAM/$PREFIX.$PRODUCT"
+        say "  This Mac has the project's signing identity: using team $TEAM and prefix $PREFIX."
+    fi
 
     if ! valid_team "$TEAM"; then
         say "  Your Team ID is on https://developer.apple.com/account under Membership details."
@@ -183,8 +206,8 @@ configure() {
         PREFIX="$(ask '  Identifier prefix')"
     fi
     valid_prefix "$PREFIX" || die "'$PREFIX' is not a usable prefix: expected something like com.yourname."
-    if [ "$PREFIX" = com.joemattiello ] && [ "$TEAM" != S32Z3HMYVQ ]; then
-        die "com.joemattiello belongs to the project's maintainer; choose your own prefix."
+    if [ "$PREFIX" = "$MAINTAINER_PREFIX" ] && [ "$TEAM" != "$MAINTAINER_TEAM" ]; then
+        die "$MAINTAINER_PREFIX belongs to the project's maintainer (team $MAINTAINER_TEAM, not $TEAM); choose your own prefix."
     fi
 
     APP_ID="$PREFIX.$PRODUCT"
