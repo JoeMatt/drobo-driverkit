@@ -426,3 +426,13 @@ The management pages the app shows are read with the protocol documented by the 
 This is an independent interoperability project, not affiliated with or endorsed by Drobo, Inc.
 or its successors. It contains no Drobo code. It talks to hardware that holds your data: keep a
 backup, and use it at your own risk. Licensed under the [MIT License](LICENSE).
+
+## Storage management suite
+
+Three Mac storage tools that work together. Each one works alone. Installed together, Drive Manager shows SMART health from USBSmart and bay, alert and history data from Drobo DriverKit.
+
+| Tool | What it does | Links |
+| --- | --- | --- |
+| **Drive Manager** | Every drive, the port and hub it is on, its volumes, speed and free space. Verified copies between drives. | [Project page](https://joemattiello.dev/DriveManager/) · [Source](https://github.com/JoeMatt/DriveManager) |
+| **USBSmart** | SMART health, temperature and wear for SATA drives in USB docks on Apple silicon. | [Project page](https://joemattiello.dev/usbsmart/) · [Source](https://github.com/JoeMatt/usbsmart) |
+| **Drobo DriverKit** | DriverKit driver and dashboard for the Drobo 8D Thunderbolt array on Apple silicon. | [Project page](https://joemattiello.dev/drobo-driverkit/) · [Source](https://github.com/JoeMatt/drobo-driverkit) |
