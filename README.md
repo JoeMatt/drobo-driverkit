@@ -1,7 +1,7 @@
 # drobo-driverkit
 
-[![Build](https://github.com/JoeMatt/drobo-driverkit/workflows/Build/badge.svg)](https://github.com/JoeMatt/drobo-driverkit/blob/master/.github/workflows/build.yml)
-[![Release notes workflow](https://github.com/JoeMatt/drobo-driverkit/workflows/Release%20page/badge.svg)](https://github.com/JoeMatt/drobo-driverkit/blob/master/.github/workflows/tag-release.yml)
+[![Build](https://github.com/JoeMatt/drobo-driverkit/actions/workflows/build.yml/badge.svg)](https://github.com/JoeMatt/drobo-driverkit/actions/workflows/build.yml)
+[![Release notes workflow](https://github.com/JoeMatt/drobo-driverkit/actions/workflows/tag-release.yml/badge.svg)](https://github.com/JoeMatt/drobo-driverkit/actions/workflows/tag-release.yml)
 [![Release notes](https://img.shields.io/github/v/release/JoeMatt/drobo-driverkit?label=release%20notes)](https://github.com/JoeMatt/drobo-driverkit/releases/latest)
 [![License](https://img.shields.io/github/license/JoeMatt/drobo-driverkit)](LICENSE)
 [![Discussions](https://img.shields.io/badge/GitHub-Discussions-57606a?logo=github)](https://github.com/JoeMatt/drobo-driverkit/discussions)
