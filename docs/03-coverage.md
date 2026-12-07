@@ -148,7 +148,7 @@ decoded.
 
 ## Driver setup
 
-The app can report installed driver versions, approval and removal state, and open the relevant System Settings pane. Hardware verification of this setup flow is pending.
+The app can report installed driver versions, approval and removal state, report the volume helper’s registration, and open the relevant System Settings pane. Hardware verification of this setup flow is pending.
 
 ## Distribution packaging
 

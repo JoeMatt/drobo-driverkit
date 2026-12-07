@@ -938,9 +938,11 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
 
     @Published private(set) var driverState = "Status has not been checked."
     @Published private(set) var needsApproval = false
+    @Published private(set) var helperState = ""
     private var statusRequest: OSSystemExtensionRequest?
 
     func checkStatus() {
+        helperState = PrivilegedHelper.registrationStatus
         guard statusRequest == nil else { return }
         let request = OSSystemExtensionRequest.propertiesRequest(forExtensionWithIdentifier: Self.driverIdentifier, queue: .main)
         statusRequest = request

@@ -805,6 +805,10 @@ struct ContentView: View {
                         Button("Open Driver Extension Settings") { model.openApprovalSettings() }
                     }
                 }
+                if !model.helperState.isEmpty {
+                    Text("Volume helper: \(model.helperState)")
+                        .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                }
                 Text(model.status)
                     .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
