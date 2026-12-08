@@ -15,24 +15,57 @@ enum PrivilegedHelper {
         case unavailable
     }
 
+    private static var daemon: SMAppService? {
+        guard let appIdentifier = Bundle.main.bundleIdentifier else { return nil }
+        return SMAppService.daemon(plistName: appIdentifier + DroboHelperIdentity.suffix + ".plist")
+    }
+
+    /// The helper's launchd plist is in this bundle. macOS answers "not found" both for a
+    /// bundle without it and for a helper that has never been registered, so this tells them apart.
+    private static var isEmbedded: Bool {
+        guard let appIdentifier = Bundle.main.bundleIdentifier else { return false }
+        let plist = Bundle.main.bundleURL.appendingPathComponent(
+            "Contents/Library/LaunchDaemons/" + appIdentifier + DroboHelperIdentity.suffix + ".plist")
+        return FileManager.default.fileExists(atPath: plist.path)
+    }
+
     static var registrationStatus: String {
-        guard let appIdentifier = Bundle.main.bundleIdentifier else { return "Unavailable" }
-        let plistName = appIdentifier + DroboHelperIdentity.suffix + ".plist"
-        // Registration happens on the first mount or unmount that needs the helper, so on most
-        // Macs it has simply never been asked for.
-        let unused = "Not set up yet (macOS asks the first time it is needed)"
-        switch SMAppService.daemon(plistName: plistName).status {
+        guard let daemon else { return "Unavailable" }
+        switch daemon.status {
         case .enabled: return "Enabled"
-        case .notRegistered: return unused
         case .requiresApproval: return "Waiting for administrator approval"
-        case .notFound:
-            // macOS also answers "not found" for a helper that is in the bundle but has never
-            // been registered, so look for the launchd plist before calling it missing.
-            let plist = Bundle.main.bundleURL
-                .appendingPathComponent("Contents/Library/LaunchDaemons/" + plistName)
-            return FileManager.default.fileExists(atPath: plist.path) ? unused : "Missing from this app"
+        case .notRegistered: return "Not set up"
+        case .notFound: return isEmbedded ? "Not set up" : "Missing from this app"
         @unknown default: return "Unknown"
         }
+    }
+
+    /// The helper is in this build and could serve it (the helper refuses an app that is not
+    /// signed by a developer team), but is not enabled yet.
+    static var needsSetUp: Bool {
+        guard let daemon, daemon.status != .enabled, isEmbedded else { return false }
+        return DroboHelperIdentity.teamIdentifier() != nil
+    }
+
+    /// Registers the helper with macOS if that has never been done. Does nothing when it is
+    /// already enabled or waiting for approval, so calling it at every launch does not nag.
+    /// Returns what went wrong, or nil.
+    @discardableResult
+    static func registerIfNeeded() -> String? {
+        guard needsSetUp, let daemon, daemon.status != .requiresApproval else { return nil }
+        do { try daemon.register() } catch {
+            // Registering a daemon that needs approval reports an error although it worked.
+            return daemon.status == .requiresApproval ? nil : error.localizedDescription
+        }
+        return nil
+    }
+
+    /// For the Set Up button: registers if needed, and opens Login Items & Extensions when an
+    /// administrator still has to allow the helper there.
+    static func setUp() -> String? {
+        let failure = registerIfNeeded()
+        if daemon?.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        return failure
     }
 
     /// Runs one diskutil verb on the given disks as root. Returns nil on success.

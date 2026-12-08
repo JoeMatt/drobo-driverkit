@@ -368,9 +368,10 @@ Running `scripts/install.sh` again does the pull, rebuild and copy for you.
 ## Standard (non-admin) accounts
 
 macOS does not let a standard account mount or unmount a disk it did not mount itself. The app
-includes a small privileged helper for that. The first time such an account uses Mount, Unmount
-or Eject, an administrator has to allow DroboDriverKit once under **System Settings → General →
-Login Items & Extensions → Allow in the Background**. After that each of those actions asks
+includes a small privileged helper for that. The app registers it when it opens, and an
+administrator has to allow DroboDriverKit once under **System Settings → General →
+Login Items & Extensions → Allow in the Background** (the Driver card has a **Set Up Volume
+Helper** button that opens it). After that each of those actions asks
 for an administrator's name and password in a prompt carrying the app's name. The helper only
 runs `diskutil` mount and unmount commands, only on the Drobo's disks, and only for this app.
 Administrator accounts are never asked.

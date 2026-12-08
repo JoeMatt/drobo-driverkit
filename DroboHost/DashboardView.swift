@@ -808,6 +808,9 @@ struct ContentView: View {
                 if !model.helperState.isEmpty {
                     Text("Volume helper: \(model.helperState)")
                         .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                    if model.helperNeedsSetUp {
+                        Button("Set Up Volume Helper") { model.setUpHelper() }
+                    }
                 }
                 Text(model.status)
                     .font(Theme.text(12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
