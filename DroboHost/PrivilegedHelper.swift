@@ -18,11 +18,19 @@ enum PrivilegedHelper {
     static var registrationStatus: String {
         guard let appIdentifier = Bundle.main.bundleIdentifier else { return "Unavailable" }
         let plistName = appIdentifier + DroboHelperIdentity.suffix + ".plist"
+        // Registration happens on the first mount or unmount that needs the helper, so on most
+        // Macs it has simply never been asked for.
+        let unused = "Not set up yet (macOS asks the first time it is needed)"
         switch SMAppService.daemon(plistName: plistName).status {
         case .enabled: return "Enabled"
-        case .notRegistered: return "Not registered"
+        case .notRegistered: return unused
         case .requiresApproval: return "Waiting for administrator approval"
-        case .notFound: return "Missing from this app"
+        case .notFound:
+            // macOS also answers "not found" for a helper that is in the bundle but has never
+            // been registered, so look for the launchd plist before calling it missing.
+            let plist = Bundle.main.bundleURL
+                .appendingPathComponent("Contents/Library/LaunchDaemons/" + plistName)
+            return FileManager.default.fileExists(atPath: plist.path) ? unused : "Missing from this app"
         @unknown default: return "Unknown"
         }
     }
