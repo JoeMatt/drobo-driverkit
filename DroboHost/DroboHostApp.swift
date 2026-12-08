@@ -363,6 +363,10 @@ final class DashboardModel: ObservableObject {
             return
         }
         DroboMonitor.elevatedDiskutil = PrivilegedHelper.diskutil
+        // Set the volume helper up at launch instead of on the first mount that needs it.
+        if Demo.scenario == nil {
+            DispatchQueue.global(qos: .utility).async { PrivilegedHelper.registerIfNeeded() }
+        }
         events.onChanges = { Alerts.deliver($0) }
         bays.onHeadline = { [weak self] headline, advice in self?.events.add(.warning, headline, advice)
             Alerts.deliver([DroboEvent(date: Date(), level: .warning, title: headline, detail: advice)])
@@ -939,10 +943,20 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
     @Published private(set) var driverState = "Status has not been checked."
     @Published private(set) var needsApproval = false
     @Published private(set) var helperState = ""
+    @Published private(set) var helperNeedsSetUp = false
     private var statusRequest: OSSystemExtensionRequest?
 
+    func setUpHelper() {
+        refreshHelper(failure: PrivilegedHelper.setUp())
+    }
+
+    private func refreshHelper(failure: String? = nil) {
+        helperState = PrivilegedHelper.registrationStatus + (failure.map { " (\($0))" } ?? "")
+        helperNeedsSetUp = PrivilegedHelper.needsSetUp
+    }
+
     func checkStatus() {
-        helperState = PrivilegedHelper.registrationStatus
+        refreshHelper()
         guard statusRequest == nil else { return }
         let request = OSSystemExtensionRequest.propertiesRequest(forExtensionWithIdentifier: Self.driverIdentifier, queue: .main)
         statusRequest = request
