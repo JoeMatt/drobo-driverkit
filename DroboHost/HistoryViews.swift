@@ -168,7 +168,7 @@ struct PerformanceTab: View {
     }()
 
     private func rate(_ value: Double) -> String {
-        Self.formatter.string(fromByteCount: Int64(max(0, value))) + "/s"
+        Self.formatter.string(fromByteCount: DashboardModel.wholeBytes(value)) + "/s"
     }
 }
 

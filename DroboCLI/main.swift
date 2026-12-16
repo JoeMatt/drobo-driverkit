@@ -164,8 +164,8 @@ struct State {
     var name: String { snapshot.name.isEmpty ? "Drobo" : snapshot.name }
     var alerts: [String] { snapshot.statusLines.filter { $0 != "Healthy" && !$0.hasPrefix("Status bit") } }
     var capacity: (used: UInt64, total: UInt64)? {
-        guard let used = snapshot.usedBytes, let free = snapshot.freeBytes, used + free > 0 else { return nil }
-        return (used, used + free)
+        guard let space = snapshot.space else { return nil }
+        return (space.used, space.total)
     }
     var percent: Int? { capacity.map { Int((Double($0.used) / Double($0.total) * 100).rounded()) } }
     var filledBays: Int { snapshot.slots.filter { !$0.isEmpty }.count }
