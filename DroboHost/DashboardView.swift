@@ -249,8 +249,10 @@ struct ContentView: View {
     private var capacity: some View {
         let snapshot = dashboard.snapshot
         return Bezel(title: "Capacity") {
-            if let used = snapshot.usedBytes, let free = snapshot.freeBytes, used + free > 0 {
-                let fraction = Double(used) / Double(used + free)
+            if let space = snapshot.space {
+                let used = space.used
+                let free = space.free
+                let fraction = Double(used) / Double(space.total)
                 let red = Double(snapshot.redThreshold ?? 95) / 100
                 let yellow = Double(snapshot.yellowThreshold ?? 85) / 100
                 let tint = fraction > red ? Theme.coral : (fraction > yellow ? Theme.amber : Theme.emerald)
@@ -266,7 +268,7 @@ struct ContentView: View {
                 CapacityBar(fraction: fraction, tint: tint)
                 HStack(spacing: 0) {
                     stat("Free", DashboardModel.bytes(free))
-                    stat("Protected capacity", DashboardModel.bytes(used + free))
+                    stat("Protected capacity", DashboardModel.bytes(space.total))
                     if let unprotected = snapshot.unprotectedBytes, unprotected > 0 {
                         stat("Unprotected", DashboardModel.bytes(unprotected))
                     }
@@ -432,7 +434,7 @@ struct ContentView: View {
                     row("memorychip", "SSD cache drive", ssd.isEmpty ? "None installed" : (ssd.statusCode & 0x0F == 3 ? "Installed, healthy" : ssd.statusText))
                 }
                 row("internaldrive", "Drives", "\(snapshot.slots.filter { !$0.isEmpty }.count) of \(snapshot.slots.count) bays")
-                row("externaldrive.badge.checkmark", "Raw capacity", DashboardModel.bytes(snapshot.slots.reduce(0) { $0 + $1.physicalBytes }))
+                row("externaldrive.badge.checkmark", "Raw capacity", DashboardModel.bytes(snapshot.rawBytes))
                 if !dashboard.message.isEmpty {
                     Text(dashboard.message).font(Theme.text(11)).foregroundStyle(Theme.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -837,7 +839,7 @@ struct ContentView: View {
     private func rate(_ symbol: String, _ value: Double, _ tint: Color) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.system(size: 10, weight: .regular)).foregroundStyle(tint)
-            Text(Self.rateFormatter.string(fromByteCount: Int64(max(0, value))) + "/s")
+            Text(Self.rateFormatter.string(fromByteCount: DashboardModel.wholeBytes(value)) + "/s")
                 .font(Theme.mono(13, .medium)).foregroundStyle(Theme.primary)
         }
     }

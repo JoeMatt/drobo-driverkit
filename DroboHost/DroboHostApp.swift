@@ -926,6 +926,13 @@ final class DashboardModel: ObservableObject {
     static func bytes(_ value: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
     }
+
+    /// A transfer rate as a whole number of bytes for ByteCountFormatter. Int64(_:) traps on a
+    /// Double that is not finite or does not fit, and a rate can come from another Mac.
+    static func wholeBytes(_ rate: Double) -> Int64 {
+        guard rate.isFinite, rate > 0 else { return 0 }
+        return rate >= 0x1p62 ? Int64(1) << 62 : Int64(rate)
+    }
 }
 
 // MARK: - System extension activation

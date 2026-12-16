@@ -130,8 +130,10 @@ struct MenuBarPanel: View {
 
     @ViewBuilder private var capacity: some View {
         let snapshot = dashboard.snapshot
-        if let used = snapshot.usedBytes, let free = snapshot.freeBytes, used + free > 0 {
-            let fraction = Double(used) / Double(used + free)
+        if let space = snapshot.space {
+            let used = space.used
+            let free = space.free
+            let fraction = Double(used) / Double(space.total)
             let tint = fraction > Double(snapshot.redThreshold ?? 95) / 100 ? Theme.coral
                 : (fraction > Double(snapshot.yellowThreshold ?? 85) / 100 ? Theme.amber : Theme.emerald)
             VStack(alignment: .leading, spacing: 6) {
@@ -294,7 +296,7 @@ struct MenuBarPanel: View {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowsNonnumericFormatting = false
-        return formatter.string(fromByteCount: Int64(max(0, value))) + "/s"
+        return formatter.string(fromByteCount: DashboardModel.wholeBytes(value)) + "/s"
     }
 
     private var actions: some View {

@@ -377,6 +377,28 @@ struct DroboSnapshot: Codable {
     }
 
     var isRebuilding: Bool { (statusFlags ?? 0) & 0x0200 != 0 || relayoutCount > 0 }
+
+    /// Used and free space with their sum, or nil when the Drobo has not reported them, reports
+    /// none, or reports figures whose sum does not fit (a damaged capacity page): `used + free`
+    /// written out at each place would trap on those.
+    var space: (used: UInt64, free: UInt64, total: UInt64)? {
+        guard let used = usedBytes, let free = freeBytes else { return nil }
+        let (total, overflow) = used.addingReportingOverflow(free)
+        if overflow || total == 0 { return nil }
+        return (used, free, total)
+    }
+
+    /// The sizes of all drives added up. Stops at the largest value instead of trapping when the
+    /// Drobo reports sizes whose sum does not fit.
+    var rawBytes: UInt64 {
+        var sum: UInt64 = 0
+        for slot in slots {
+            let (next, overflow) = sum.addingReportingOverflow(slot.physicalBytes)
+            if overflow { return UInt64.max }
+            sum = next
+        }
+        return sum
+    }
     /// The Drobo says its volumes changed and it has to restart before the units it presents
     /// match (status bit 0x4000; seen set right after a delete, protocol notes 11.26).
     var restartNeeded: Bool { (statusFlags ?? 0) & 0x4000 != 0 }
@@ -394,18 +416,18 @@ enum DroboMonitor {
             snapshot.serial = status["Serial"] as? String ?? ""
             snapshot.interfaceVersion = number(status["InterfaceVersion"])
             snapshot.lunsPresent = number(status["LUNsPresent"])
-            snapshot.reads = UInt64(number(status["Reads"]))
+            snapshot.reads = unsigned(status["Reads"])
             snapshot.readBytes = (status["ReadBytes"] as? NSNumber)?.uint64Value ?? 0
-            snapshot.errors = UInt64(number(status["Errors"]))
-            snapshot.rejectedWrites = UInt64(number(status["RejectedWrites"]))
+            snapshot.errors = unsigned(status["Errors"])
+            snapshot.rejectedWrites = unsigned(status["RejectedWrites"])
             snapshot.inflight = number(status["Inflight"])
-            snapshot.writes = UInt64(number(status["Writes"]))
+            snapshot.writes = unsigned(status["Writes"])
             snapshot.writeBytes = (status["WriteBytes"] as? NSNumber)?.uint64Value ?? 0
             snapshot.writableMask = (status["WritableMask"] as? NSNumber)?.uint32Value ?? 0
-            snapshot.commands = UInt64(number(status["Commands"]))
+            snapshot.commands = unsigned(status["Commands"])
             snapshot.lastCommandResult = number(status["LastCommandSRB"])
             snapshot.flushForwarding = status["FlushForwarding"] as? Bool ?? false
-            snapshot.flushes = UInt64(number(status["Flushes"]))
+            snapshot.flushes = unsigned(status["Flushes"])
             snapshot.commandFormat = number(status["CommandFormat"])
             snapshot.eventLogState = Int(number(status["EventLogState"]))
             snapshot.eventLogLength = Int(number(status["EventLogLength"]))
@@ -422,9 +444,9 @@ enum DroboMonitor {
             snapshot.extendedFailed = status["ExtendedSlotsFailed"] as? Bool ?? false
             snapshot.latency = [("4 KB", "4K"), ("64 KB", "64K"), ("256 KB", "256K"), ("512 KB", "512K")].map { label, key in
                 DroboLatency(id: label,
-                             count: UInt64(number(status["Latency\(key)Count"])),
-                             averageMicroseconds: UInt64(number(status["Latency\(key)AvgUS"])),
-                             maxMicroseconds: UInt64(number(status["Latency\(key)MaxUS"])))
+                             count: unsigned(status["Latency\(key)Count"]),
+                             averageMicroseconds: unsigned(status["Latency\(key)AvgUS"]),
+                             maxMicroseconds: unsigned(status["Latency\(key)MaxUS"]))
             }
             if let data = status["LUNBlocks"] as? Data {
                 snapshot.lunBlocks = data.withUnsafeBytes { raw in
@@ -435,7 +457,7 @@ enum DroboMonitor {
 
         guard let health = properties["DroboHealth"] as? [String: Any] else { return snapshot }
         snapshot.healthAvailable = health["Available"] as? Bool ?? false
-        snapshot.healthCycles = UInt64(number(health["Cycles"]))
+        snapshot.healthCycles = unsigned(health["Cycles"])
 
         // Every page starts with a 4-byte header: flags, sub-page code, big-endian length.
         if let page = payload(health["Status"]), page.count >= 8 {
@@ -763,8 +785,10 @@ enum DroboMonitor {
             // presenting it until it restarts) is not a volume any more.
             if let records = snapshot.volumeRecords, !records.isEmpty || snapshot.restartNeeded,
                !records.contains(where: { $0.unit == index }) { return nil }
+            // The block count is the Drobo's own figure: a nonsense one must not overflow.
+            let (bytes, overflow) = blocks.multipliedReportingOverflow(by: 512)
             return DroboLUN(id: index,
-                            bytes: blocks * 512,
+                            bytes: overflow ? UInt64.max : bytes,
                             volumeNames: volumes.filter { $0.lun == index }.map(\.name),
                             bsdName: disks[index],
                             writable: snapshot.writableMask & (1 << UInt32(index)) != 0,
@@ -788,7 +812,14 @@ enum DroboMonitor {
         var input = [UInt8](repeating: 0, count: 40)
         withUnsafeBytes(of: command.rawValue.littleEndian) { input.replaceSubrange(0..<4, with: $0) }
         withUnsafeBytes(of: argument.littleEndian) { input.replaceSubrange(4..<8, with: $0) }
-        let nameBytes = Array(name.utf8.prefix(31))
+        // At most 31 bytes, cut between characters: a plain utf8.prefix(31) can end in the
+        // middle of a multi-byte character and send the Drobo a name that is not valid UTF-8.
+        var nameBytes: [UInt8] = []
+        for character in name {
+            let next = Array(String(character).utf8)
+            if nameBytes.count + next.count > 31 { break }
+            nameBytes += next
+        }
         input.replaceSubrange(8..<(8 + nameBytes.count), with: nameBytes)
 
         let result = IOConnectCallStructMethod(connection, 0, input, input.count, nil, nil)
@@ -1055,13 +1086,16 @@ enum DroboMonitor {
             written.update(data: chunk)
             let result = chunk.withUnsafeBytes { write(fd, $0.baseAddress, chunkSize) }
             if result != chunkSize {
+                // Read errno before close() can change it. A short write sets none.
+                let reason = result < 0 ? String(cString: strerror(errno)) : "the volume took only part of the data"
                 close(fd)
-                return "Write test failed while writing (\(String(cString: strerror(errno))))."
+                return "Write test failed while writing (\(reason))."
             }
         }
         if fcntl(fd, F_FULLFSYNC) != 0 {
+            let reason = String(cString: strerror(errno))
             close(fd)
-            return "Write test failed: the Drobo did not confirm the flush (\(String(cString: strerror(errno))))."
+            return "Write test failed: the Drobo did not confirm the flush (\(reason))."
         }
         let writeSeconds = Date().timeIntervalSince(start)
         close(fd)
@@ -1314,6 +1348,10 @@ enum DroboMonitor {
     // MARK: Decoding helpers
 
     private static func number(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
+
+    /// A counter the driver publishes as an unsigned 64-bit number. Read as one, so a value
+    /// above Int.max cannot trap the way UInt64(number(...)) would on a negative Int.
+    private static func unsigned(_ value: Any?) -> UInt64 { (value as? NSNumber)?.uint64Value ?? 0 }
 
     /// Strips the 4-byte page header and returns the payload bytes.
     private static func payload(_ value: Any?) -> [UInt8]? {
