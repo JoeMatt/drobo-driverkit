@@ -98,6 +98,9 @@ struct DroboHostApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let behaviorKey = "quitBehavior"      // "" = ask, "menubar", "quit"
     static var quitCompletely = false
+    /// Set while Cmd-Q closes the windows to keep the app in the menu bar, so the close
+    /// setting (which may say quit) doesn't override the quit setting.
+    static var closingForQuitToMenuBar = false
     /// Closing the last window has its own question, asked the first time: stay in the menu bar
     /// (optionally without a Dock icon or Cmd-Tab entry) or quit. See MenuBarMode.swift.
     static let menuBarMode = MenuBarMode(appName: "Drobo", keyPrefix: "drobo.mac", menuBarKey: "showMenuBarItem") {
@@ -118,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        if Self.closingForQuitToMenuBar { return false }
         let quit = Self.menuBarMode.lastWindowClosed()
         // The menu bar item is off, or the person chose to quit: skip the question below.
         if quit { Self.quitCompletely = true }
@@ -150,9 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaults.set(true, forKey: "showMenuBarItem")
         // That answer covers closing the window too, so the windows closing below don't ask again.
         Self.menuBarMode.chooseMenuBarIfUnset()
+        Self.closingForQuitToMenuBar = true
         for window in sender.windows where window.isVisible && window.styleMask.contains(.titled) {
             window.close()
         }
+        // AppKit may check the last-window-closed rule after this run loop turn, so clear the flag then.
+        DispatchQueue.main.async { Self.closingForQuitToMenuBar = false }
         return .terminateCancel
     }
 }
