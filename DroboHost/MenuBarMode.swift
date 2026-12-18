@@ -1,109 +1,147 @@
 import AppKit
+import SwiftUI
 
-/// What closing the last window does when the app has a menu bar item.
+/// The AppKit side of `CloseBehavior` (CloseBehavior.swift, shared with Provenance, iCube and iFly).
 ///
-/// The first time the last window closes, the app asks whether to keep running in the menu bar
-/// or quit, and remembers the answer (Settings can change it, or set it back to asking).
-/// - Kept in the menu bar: the app drops its Dock icon and its Cmd-Tab entry (accessory
-///   activation policy) until a window opens again.
-/// - Quit, or the menu bar item turned off: closing the last window quits the app.
+/// The first time the last window closes, an alert asks whether to keep the app running in the menu bar
+/// or quit, with a checkbox to hide the Dock icon while no window is open. The answer is remembered;
+/// Settings and the app menu's "When the Last Window Closes" change it or ask again.
+/// Kept in the menu bar with the Dock icon hidden, the app uses the accessory activation policy:
+/// no Dock icon and no ⌘-Tab entry until a window opens again.
+/// With the menu bar item turned off, closing the last window quits, since nothing could reopen it.
 ///
 /// The same file is in Drive Manager, USBSmart and Drobo DriverKit; keep the copies in step.
 @MainActor
 final class MenuBarMode {
-    /// Values stored under `choiceKey`. An empty or missing value means "ask".
-    static let keepInMenuBar = "menubar"
-    static let quit = "quit"
-
+    let store: CloseBehaviorStore
     private let appName: String
-    private let choiceKey: String
-    /// The menu bar item's on/off setting, or nil when the item is always shown.
     private let menuBarKey: String?
-    private let terminate: () -> Void
+    private let terminate: @MainActor () -> Void
     private var observers: [NSObjectProtocol] = []
     private var asking = false
 
-    nonisolated init(appName: String, choiceKey: String, menuBarKey: String?,
+    /// - Parameters:
+    ///   - keyPrefix: Prefix for the settings keys, such as `"drivemanager.mac"`.
+    ///   - menuBarKey: The `UserDefaults` key of the app's "show in the menu bar" switch, or nil when
+    ///     the menu bar item is always shown.
+    nonisolated init(appName: String, keyPrefix: String, menuBarKey: String?,
                      terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
+        self.store = CloseBehaviorStore(keyPrefix: keyPrefix)
         self.appName = appName
-        self.choiceKey = choiceKey
         self.menuBarKey = menuBarKey
         self.terminate = terminate
     }
 
-    private var choice: String { UserDefaults.standard.string(forKey: choiceKey) ?? "" }
+    var settings: CloseBehaviorSettings { store.load() }
 
     private var menuBarItemShown: Bool {
         guard let menuBarKey else { return true }
         return UserDefaults.standard.object(forKey: menuBarKey) as? Bool ?? true
     }
 
-    /// A window the person works in, open or minimised. Panels (the menu bar drop-down, alerts,
-    /// the About box) and windows that cannot become main do not count.
+    /// A real window, open or in the Dock. Panels and the menu bar item's own window don't count.
     private var hasWindow: Bool {
         NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && $0.canBecomeMain && !($0 is NSPanel) }
     }
 
-    /// Call from `applicationDidFinishLaunching`. Puts the Dock icon back whenever a window
-    /// appears, including one opened from the menu bar while the app had no Dock icon.
     func start() {
         let center = NotificationCenter.default
-        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
-                     NSWindow.willCloseNotification]
-        for name in names {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                     NSWindow.willCloseNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                // After the event, so a window that is closing no longer counts as open.
+                // willClose fires while the window still counts as visible, so look again afterwards.
                 Task { @MainActor in self?.updateDockIcon() }
             })
         }
-        // A launch with no window open (at login, say) starts in the menu bar alone.
+        // Launched with no window (at login, for example): start in the menu bar.
         Task { @MainActor in self.updateDockIcon() }
     }
 
-    /// Call from `applicationShouldTerminateAfterLastWindowClosed` and return its answer.
+    /// Call from `applicationShouldTerminateAfterLastWindowClosed`; returns whether to quit.
     func lastWindowClosed() -> Bool {
-        if !menuBarItemShown { return true }
-        switch choice {
-        case Self.quit:
+        switch CloseBehavior.afterLastWindowClosed(settings: settings, hasMenuBarItem: menuBarItemShown, isBusy: false) {
+        case .quit:
             return true
-        case Self.keepInMenuBar:
+        case .stayInMenuBar:
             updateDockIcon()
             return false
-        default:
-            // Ask after the window has finished closing, not from inside AppKit's close.
+        case .ask:
             Task { @MainActor in self.ask() }
             return false
         }
     }
 
-    /// Records "keep in the menu bar" unless a choice was already made. For a
-    /// "Close to Menu Bar" button, which answers the question itself.
+    /// A "Close to Menu Bar" button answers the question, so closing that way doesn't ask.
     func chooseMenuBarIfUnset() {
-        if choice.isEmpty { UserDefaults.standard.set(Self.keepInMenuBar, forKey: choiceKey) }
+        let current = settings
+        guard !current.hasAnsweredPrompt else { return }
+        store.save(CloseBehavior.settings(current, answering: .keepInMenuBar(hideDockIcon: current.hideDockIcon)))
     }
 
     private func ask() {
-        guard !asking, choice.isEmpty, !hasWindow else { return }
+        let current = settings
+        guard !asking, !current.hasAnsweredPrompt, !hasWindow else { return }
         asking = true
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Keep \(appName) in the menu bar?"
-        alert.informativeText = "\(appName) can keep running in the menu bar without a Dock icon, so it goes on watching your drives. Or it can quit when you close its window. You can change this later in Settings."
+        alert.messageText = "Keep \(appName) running in the menu bar?"
+        alert.informativeText = "\(appName) can keep running from its menu bar item after its window closes. You can change this later in Settings."
         alert.addButton(withTitle: "Keep in Menu Bar")
-        alert.addButton(withTitle: "Quit Completely")
+        alert.addButton(withTitle: "Quit \(appName)")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Hide the Dock icon while no window is open"
+        alert.suppressionButton?.state = current.hideDockIcon ? .on : .off
         let keep = alert.runModal() == .alertFirstButtonReturn
+        let hideDockIcon = alert.suppressionButton?.state == .on
         asking = false
-        UserDefaults.standard.set(keep ? Self.keepInMenuBar : Self.quit, forKey: choiceKey)
+        store.save(CloseBehavior.settings(current, answering: keep ? .keepInMenuBar(hideDockIcon: hideDockIcon) : .quit))
         if keep { updateDockIcon() } else { terminate() }
     }
 
-    /// No Dock icon or Cmd-Tab entry while the app lives in the menu bar with no window open.
     func updateDockIcon() {
-        let hide = menuBarItemShown && choice == Self.keepInMenuBar && !hasWindow && !asking
+        let current = settings
+        // Not before the question is answered: until then the app keeps its Dock icon as before.
+        let hide = menuBarItemShown && current.hasAnsweredPrompt && !asking
+            && CloseBehavior.dockIconPolicy(hasWindow: hasWindow, settings: current) == .hidden
         let wanted: NSApplication.ActivationPolicy = hide ? .accessory : .regular
         guard NSApp.activationPolicy() != wanted else { return }
         NSApp.setActivationPolicy(wanted)
-        // Coming back from accessory, the app has to be activated for its menus to show.
+        // Back from accessory, the app has to be activated for its menu to show.
         if wanted == .regular { NSApp.activate(ignoringOtherApps: true) }
+    }
+}
+
+/// The close-behavior switches, for Settings (`inMenu: false`) and the app menu's
+/// "When the Last Window Closes" submenu (`inMenu: true`). Changing one counts as answering the question.
+struct CloseBehaviorControls: View {
+    let inMenu: Bool
+    @AppStorage private var keepRunning: Bool
+    @AppStorage private var hideDockIcon: Bool
+    @AppStorage private var answered: Bool
+
+    init(store: CloseBehaviorStore, inMenu: Bool = false) {
+        let initial = CloseBehaviorSettings.initial
+        self.inMenu = inMenu
+        _keepRunning = AppStorage(wrappedValue: initial.keepRunningInMenuBar, store.keepRunningKey)
+        _hideDockIcon = AppStorage(wrappedValue: initial.hideDockIcon, store.hideDockIconKey)
+        _answered = AppStorage(wrappedValue: initial.hasAnsweredPrompt, store.answeredPromptKey)
+    }
+
+    var body: some View {
+        Toggle("Keep Running in Menu Bar", isOn: answering($keepRunning))
+        Toggle("Hide Dock Icon When Closed", isOn: answering($hideDockIcon))
+            .disabled(!keepRunning)
+        Button("Ask Again Next Time") { answered = false }
+            .disabled(!answered)
+        if !inMenu {
+            Text(answered
+                 ? "Closing the last window keeps the app in the menu bar or quits, as set above. With the Dock icon hidden, there's no Dock or ⌘-Tab entry until a window opens again."
+                 : "The next time the last window closes, the app asks what to do.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func answering(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue }, set: { binding.wrappedValue = $0; answered = true })
     }
 }
