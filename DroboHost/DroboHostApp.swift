@@ -92,6 +92,23 @@ struct DroboHostApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let behaviorKey = "quitBehavior"      // "" = ask, "menubar", "quit"
     static var quitCompletely = false
+    /// Closing the last window asks the same question the first time, and in the menu bar the app
+    /// has no Dock icon or Cmd-Tab entry until a window opens again (see MenuBarMode.swift).
+    static let menuBarMode = MenuBarMode(appName: "Drobo", choiceKey: behaviorKey, menuBarKey: "showMenuBarItem") {
+        AppDelegate.quitCompletely = true
+        NSApp.terminate(nil)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.menuBarMode.start()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        let quit = Self.menuBarMode.lastWindowClosed()
+        // The menu bar item is off, or the person chose to quit: skip the question below.
+        if quit { Self.quitCompletely = true }
+        return quit
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if Self.quitCompletely { return .terminateNow }
@@ -104,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if behavior.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Keep Drobo in the menu bar?"
-            alert.informativeText = "The app can stay in the menu bar to keep watching the Drobo and notify you when its status changes. You can change this later in Settings."
+            alert.informativeText = "The app can stay in the menu bar, without a Dock icon, to keep watching the Drobo and notify you when its status changes. You can change this later in Settings."
             alert.addButton(withTitle: "Keep in Menu Bar")
             alert.addButton(withTitle: "Quit Completely")
             alert.addButton(withTitle: "Cancel")
@@ -176,13 +193,15 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Toggle("Show Drobo in the menu bar", isOn: $showMenuBarItem)
-            Text("With this on, the app keeps running in the background after its window is closed.")
+            Text("With this off, closing the window quits the app.")
                 .font(.caption).foregroundStyle(.secondary)
-            Picker("When I quit the app", selection: $quitBehavior) {
+            Picker("When I close the window or quit", selection: $quitBehavior) {
                 Text("Ask me").tag("")
-                Text("Keep it in the menu bar").tag("menubar")
-                Text("Quit completely").tag("quit")
+                Text("Keep it in the menu bar").tag(MenuBarMode.keepInMenuBar)
+                Text("Quit completely").tag(MenuBarMode.quit)
             }
+            Text("In the menu bar, the app has no Dock icon and no ⌘-Tab entry until you open its window again.")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("Give Drobo volumes a Drobo icon in Finder", isOn: $automaticIcons)
             Text("The icon shows how full the volume is. It is a small file stored on the volume, so it only appears on volumes where you have turned on Allow writes; read-only volumes keep the standard icon.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

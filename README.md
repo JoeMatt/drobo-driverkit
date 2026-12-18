@@ -23,7 +23,8 @@ for the direct-attached Thunderbolt units.
 - **A driver** that makes the Drobo 8D's volumes mount on an Apple silicon Mac with SIP on.
 - **A dashboard app** with tabs for Summary, Drives, Volumes, Events, Performance and Advanced.
 - **A menu bar item** with a light per bay, capacity and per-volume Mount/Unmount. Hold Option
-  for serials, firmware, counters, a line per drive and the latest events.
+  for serials, firmware, counters, a line per drive and the latest events. With the window
+  closed, the app can live in the menu bar alone, with no Dock icon or Command–Tab entry.
 - **Drive history**: each bay's status over two weeks, kept across restarts. It tells a drive
   that is flagged and comes back from one that stays failed, and says so when several bays do
   it together, which points at the power supply or backplane rather than the drives.
