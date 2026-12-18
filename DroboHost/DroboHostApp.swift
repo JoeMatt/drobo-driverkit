@@ -58,6 +58,12 @@ struct DroboHostApp: App {
                     .disabled(!commandLine.canAct)
                 Button("Save Diagnostics…") { Diagnostics.save() }
             }
+            CommandGroup(after: .appSettings) {
+                Menu("When the Last Window Closes") {
+                    CloseBehaviorControls(store: AppDelegate.menuBarMode.store, inMenu: true)
+                }
+                .disabled(!showMenuBarItem)
+            }
         }
 
         MenuBarExtra(isInserted: $showMenuBarItem) {
@@ -92,6 +98,35 @@ struct DroboHostApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let behaviorKey = "quitBehavior"      // "" = ask, "menubar", "quit"
     static var quitCompletely = false
+    /// Set while Cmd-Q closes the windows to keep the app in the menu bar, so the close
+    /// setting (which may say quit) doesn't override the quit setting.
+    static var closingForQuitToMenuBar = false
+    /// Closing the last window has its own question, asked the first time: stay in the menu bar
+    /// (optionally without a Dock icon or Cmd-Tab entry) or quit. See MenuBarMode.swift.
+    static let menuBarMode = MenuBarMode(appName: "Drobo", keyPrefix: "drobo.mac", menuBarKey: "showMenuBarItem") {
+        AppDelegate.quitCompletely = true
+        NSApp.terminate(nil)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before this, closing the window always kept the app in the menu bar. Someone who already
+        // answered the Quit question keeps that, with the Dock icon, and isn't asked on close.
+        let store = Self.menuBarMode.store
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: store.answeredPromptKey) == nil,
+           !(defaults.string(forKey: Self.behaviorKey) ?? "").isEmpty {
+            store.save(CloseBehaviorSettings(keepRunningInMenuBar: true, hideDockIcon: false, hasAnsweredPrompt: true))
+        }
+        Self.menuBarMode.start()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        if Self.closingForQuitToMenuBar { return false }
+        let quit = Self.menuBarMode.lastWindowClosed()
+        // The menu bar item is off, or the person chose to quit: skip the question below.
+        if quit { Self.quitCompletely = true }
+        return quit
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if Self.quitCompletely { return .terminateNow }
@@ -117,9 +152,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard behavior == "menubar" else { return .terminateNow }
         defaults.set(true, forKey: "showMenuBarItem")
+        // That answer covers closing the window too, so the windows closing below don't ask again.
+        Self.menuBarMode.chooseMenuBarIfUnset()
+        Self.closingForQuitToMenuBar = true
         for window in sender.windows where window.isVisible && window.styleMask.contains(.titled) {
             window.close()
         }
+        // AppKit may check the last-window-closed rule after this run loop turn, so clear the flag then.
+        DispatchQueue.main.async { Self.closingForQuitToMenuBar = false }
         return .terminateCancel
     }
 }
@@ -176,12 +216,15 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Toggle("Show Drobo in the menu bar", isOn: $showMenuBarItem)
-            Text("With this on, the app keeps running in the background after its window is closed.")
+            Text("With this off, closing the window quits the app.")
                 .font(.caption).foregroundStyle(.secondary)
             Picker("When I quit the app", selection: $quitBehavior) {
                 Text("Ask me").tag("")
                 Text("Keep it in the menu bar").tag("menubar")
                 Text("Quit completely").tag("quit")
+            }
+            if showMenuBarItem {
+                CloseBehaviorControls(store: AppDelegate.menuBarMode.store)
             }
             Toggle("Give Drobo volumes a Drobo icon in Finder", isOn: $automaticIcons)
             Text("The icon shows how full the volume is. It is a small file stored on the volume, so it only appears on volumes where you have turned on Allow writes; read-only volumes keep the standard icon.")
