@@ -19,6 +19,8 @@ final class MenuBarMode {
     private let terminate: @MainActor () -> Void
     private var observers: [NSObjectProtocol] = []
     private var asking = false
+    /// Set by a "Close to Menu Bar" button: the close it makes keeps the app running.
+    private var stayOnNextClose = false
 
     /// - Parameters:
     ///   - keyPrefix: Prefix for the settings keys, such as `"drivemanager.mac"`.
@@ -53,12 +55,21 @@ final class MenuBarMode {
                 Task { @MainActor in self?.updateDockIcon() }
             })
         }
+        // Another window taking over means the button's close wasn't the last one.
+        observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.stayOnNextClose = false }
+        })
         // Launched with no window (at login, for example): start in the menu bar.
         Task { @MainActor in self.updateDockIcon() }
     }
 
     /// Call from `applicationShouldTerminateAfterLastWindowClosed`; returns whether to quit.
     func lastWindowClosed() -> Bool {
+        if stayOnNextClose {
+            stayOnNextClose = false
+            updateDockIcon()
+            return false
+        }
         switch CloseBehavior.afterLastWindowClosed(settings: settings, hasMenuBarItem: menuBarItemShown, isBusy: false) {
         case .quit:
             return true
@@ -71,7 +82,14 @@ final class MenuBarMode {
         }
     }
 
-    /// A "Close to Menu Bar" button answers the question, so closing that way doesn't ask.
+    /// For a "Close to Menu Bar" button, called just before it closes the window: that close keeps the
+    /// app running even when the close setting says quit, and answers the first-close question.
+    func closeToMenuBar() {
+        chooseMenuBarIfUnset()
+        stayOnNextClose = true
+    }
+
+    /// Answers the first-close question with "keep in the menu bar" if it hasn't been answered yet.
     func chooseMenuBarIfUnset() {
         let current = settings
         guard !current.hasAnsweredPrompt else { return }
