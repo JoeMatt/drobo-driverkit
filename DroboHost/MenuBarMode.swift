@@ -55,6 +55,11 @@ final class MenuBarMode {
                 Task { @MainActor in self?.updateDockIcon() }
             })
         }
+        // A settings change (Hide Dock Icon, Keep Running, the menu bar switch) applies at once,
+        // even with no window open.
+        observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updateDockIcon() }
+        })
         // Another window taking over means the button's close wasn't the last one.
         observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stayOnNextClose = false }
