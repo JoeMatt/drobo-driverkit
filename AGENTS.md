@@ -15,7 +15,7 @@ work on Apple silicon Macs without a kext. Layout:
 | `DroboHelper/` | The privileged helper: a root launchd daemon (registered with `SMAppService`) that runs `diskutil` mount/unmount on Drobo disks for standard accounts. Its XPC interface is `DroboHost/HelperProtocol.swift`; the app's side is `DroboHost/PrivilegedHelper.swift`. It runs as root, so keep that interface narrow |
 | `scripts/install.sh` | Download/update, build signed with the user's own Apple team, install. Bash 3.2 (what macOS ships) |
 | `DroboHost/` | SwiftUI host app. `DroboHostApp.swift` is UI, `DroboMonitor.swift` decodes what the driver publishes and sends commands, `AppServices.swift` is updates, login item, notifications |
-| `DroboHost/Remote.swift` | Managing the Drobo on another Mac. The other Mac shows a mirror `DashboardModel`; its actions come back as `RemoteDroboAction` and run through the local model's own methods, so no check is skipped. Never add a remote path that calls `DroboMonitor` directly. Transport is the maintainer's own [DriveLink](https://github.com/JoeMatt/drivelink) package, the one allowed dependency |
+| `DroboHost/Remote.swift` | Managing the Drobo on another Mac. The other Mac shows a mirror `DashboardModel`; its actions come back as `RemoteDroboAction` and run through the local model's own methods, so no check is skipped. Never add a remote path that calls `DroboMonitor` directly. Transport is the maintainer's own [DriveLink](https://github.com/JoeMatt/drivelink) package, the shared remote-management dependency |
 | `docs/01-…` | Protocol notes. Sections 1–10 are static analysis of the original kext; section 11 is what was observed on real hardware; section 12 lists open questions |
 | `docs/02-…` | Signing and entitlement paths |
 | `docs/03-coverage.md` | Feature coverage against the original driver and Dashboard, with verification status |
@@ -97,7 +97,7 @@ All of these cost a driver version; details in protocol notes 11.3 and 11.6.
 
 - C++ in the dext: 4 spaces, same brace and naming style as the existing files, comments that
   explain why (especially anything protocol-related), no exceptions or RTTI.
-- Swift in the app: no third-party dependencies.
+- Swift in the app: DriveLink for remote management and Sparkle for signed release updates.
 - Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` for any driver
   change; macOS will not replace an installed extension with the same version.
 - One logical change per PR. Fill in the PR template, including the verification section.

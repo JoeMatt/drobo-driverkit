@@ -56,6 +56,10 @@ struct DroboHostApp: App {
             CommandGroup(after: .appInfo) {
                 Button(commandLine.actionTitle) { commandLine.performAction() }
                     .disabled(!commandLine.canAct)
+                Button("Check for Updates…") {
+                    updates.check(UpdateChannel(rawValue: updateChannel) ?? .off, interactive: true)
+                }
+                .disabled(updateChannel == UpdateChannel.off.rawValue)
                 Button("Save Diagnostics…") { Diagnostics.save() }
             }
             CommandGroup(after: .appSettings) {
@@ -261,7 +265,7 @@ struct PreferencesView: View {
             }
             .onChange(of: updateChannel) { _, channel in updates.check(UpdateChannel(rawValue: channel) ?? .off) }
             HStack {
-                Button("Check Now") { updates.check(UpdateChannel(rawValue: updateChannel) ?? .off) }
+                Button("Check Now") { updates.check(UpdateChannel(rawValue: updateChannel) ?? .off, interactive: true) }
                     .disabled(updateChannel == UpdateChannel.off.rawValue)
                 if let url = updates.updateURL {
                     Button("View Update") { NSWorkspace.shared.open(url) }

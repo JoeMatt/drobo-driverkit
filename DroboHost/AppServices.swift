@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ServiceManagement
+import Sparkle
 import UserNotifications
 
 /// Which builds the update check looks at.
@@ -16,31 +17,51 @@ enum UpdateChannel: String, CaseIterable, Identifiable {
     }
 }
 
-/// Checks GitHub for a newer version.
-///
-/// This only tells you an update exists and opens the page. The app cannot replace itself yet:
-/// until Apple grants the distribution entitlements there are no signed downloads, and every
-/// installation is built and signed by its owner. Once notarized releases exist this is where a
-/// real updater (for example Sparkle) plugs in.
-final class UpdateChecker: ObservableObject {
+/// Source builds link to GitHub. Distribution builds use Sparkle on the stable channel.
+@MainActor
+final class UpdateChecker: NSObject, ObservableObject, SPUUpdaterDelegate {
     static let repository = "JoeMatt/drobo-driverkit"
 
     @Published var status = ""
     @Published var updateURL: URL?
+    private var activeChannel: UpdateChannel = .off
+    private var releaseUpdater: SPUStandardUpdaterController?
+
+    override init() {
+        super.init()
+        if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil, Demo.scenario == nil {
+            releaseUpdater = SPUStandardUpdaterController(startingUpdater: false,
+                                                          updaterDelegate: self,
+                                                          userDriverDelegate: nil)
+            releaseUpdater?.startUpdater()
+        }
+    }
+
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        AppDelegate.quitCompletely = true
+    }
 
     /// The commit this app was built from, written into the bundle by a build script.
-    static var builtCommit: String {
+    nonisolated static var builtCommit: String {
         guard let url = Bundle.main.url(forResource: "commit", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static var version: String {
+    nonisolated static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
-    func check(_ channel: UpdateChannel) {
-        guard channel != .off else { status = ""; updateURL = nil; return }
+    func check(_ channel: UpdateChannel, interactive: Bool = false) {
+        activeChannel = channel
+        releaseUpdater?.updater.automaticallyChecksForUpdates = channel == .release
+        status = ""
+        updateURL = nil
+        guard channel != .off else { return }
+        if channel == .release, let releaseUpdater {
+            if interactive { releaseUpdater.checkForUpdates(nil) }
+            return
+        }
         let path = channel == .release ? "releases/latest" : "commits/master"
         guard let url = URL(string: "https://api.github.com/repos/\(Self.repository)/\(path)") else { return }
         var request = URLRequest(url: url)
@@ -54,6 +75,7 @@ final class UpdateChecker: ObservableObject {
     }
 
     private func finish(_ channel: UpdateChannel, code: Int, json: [String: Any]?) {
+        guard activeChannel == channel else { return }
         updateURL = nil
         guard code == 200, let json else {
             // 404 on releases/latest simply means nothing has been released yet.

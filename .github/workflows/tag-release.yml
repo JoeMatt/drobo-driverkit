@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   publish:
+    if: vars.RELEASE_SIGNING_ENABLED != 'true'
     name: Publish release notes
     runs-on: macos-latest
     steps:

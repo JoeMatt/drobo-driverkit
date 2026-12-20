@@ -8,7 +8,7 @@ name: Release (Developer ID, notarized draft)
 # RELEASE_HOST_PROFILE_BASE64, RELEASE_DRIVER_PROFILE_BASE64
 # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64
 # The certificate must be present in both profiles. No development profiles are accepted.
-# The workflow creates a DRAFT release. Publish only after clean-Mac installation testing.
+# This workflow stages artifacts. The publish workflow uses the tested build run without rebuilding.
 on:
   workflow_dispatch:
     inputs:
@@ -16,20 +16,14 @@ on:
         description: Exact project version (without v)
         required: true
         type: string
-        default: "0.32.0"
       credentials_only:
         description: Validate signing and notarization credentials without profiles or release artifacts
         required: true
         type: boolean
         default: false
-      attach_to_release:
-        description: Add the DMG, ZIP and checksums to the published release for this version (only after the clean-Mac install check)
-        required: true
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: distribution-release
@@ -130,9 +124,35 @@ jobs:
           RELEASE_HOST_PROFILE: ${{ runner.temp }}/host.provisionprofile
           RELEASE_DRIVER_PROFILE: ${{ runner.temp }}/driver.provisionprofile
           RELEASE_IDENTITY: ${{ vars.RELEASE_IDENTITY }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
           RELEASE_NOTARY_PROFILE: release-notary
           RELEASE_KEYCHAIN: ${{ runner.temp }}/release-signing.keychain-db
         run: python3 scripts/release.py package --version "$RELEASE_VERSION"
+      - name: Sign the update archive and feed
+        if: ${{ !inputs.credentials_only }}
+        env:
+          VERSION: ${{ inputs.version }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SPARKLE_PRIVATE_KEY:?Set SPARKLE_PRIVATE_KEY before packaging}"
+          tools="$RUNNER_TEMP/sparkle"
+          mkdir "$tools"
+          curl --fail --silent --show-error --location \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz \
+            -o "$tools/Sparkle-2.10.1.tar.xz"
+          (cd "$tools" && echo '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  Sparkle-2.10.1.tar.xz' | shasum -a 256 -c -)
+          tar -xf "$tools/Sparkle-2.10.1.tar.xz" -C "$tools" bin/sign_update
+          signer="$tools/bin/sign_update"
+          archive="build/release/DroboDriverKit-$VERSION-arm64.zip"
+          plist="build/release/staging/DroboDriverKit.app/Contents/Info.plist"
+          BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          public_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")"
+          signature="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$signer" --ed-key-file - -p "$archive")"
+          xcrun swift scripts/verify-update-signature.swift "$public_key" "$signature" "$archive"
+          BUILD_NUMBER="$BUILD_NUMBER" UPDATE_SIGNATURE="$signature" python3 scripts/appcast.py
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$signer" --ed-key-file - build/release/appcast.xml
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$signer" --ed-key-file - --verify build/release/appcast.xml
       - name: Save verified release artifacts
         if: ${{ !inputs.credentials_only }}
         uses: actions/upload-artifact@v4
@@ -142,30 +162,9 @@ jobs:
             build/release/DroboDriverKit-*.dmg
             build/release/DroboDriverKit-*.zip
             build/release/SHA256SUMS.txt
+            build/release/appcast.xml
             build/release/*-notarization.json
           if-no-files-found: error
-      # The "Release page" workflow has usually published notes for this tag already. The signed
-      # files are added to that release only when asked to; otherwise they stay as this run's
-      # artifacts, to be installed on a clean Mac first. With no release yet, a draft is made.
-      - name: Publish the signed files
-        if: ${{ !inputs.credentials_only }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          ATTACH: ${{ inputs.attach_to_release }}
-        run: |
-          set -euo pipefail
-          files=(build/release/DroboDriverKit-*.dmg build/release/DroboDriverKit-*.zip build/release/SHA256SUMS.txt)
-          if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
-            if [ "$ATTACH" = true ]; then
-              gh release upload "v$RELEASE_VERSION" "${files[@]}" --clobber
-            else
-              echo "Release v$RELEASE_VERSION exists; the signed files are in this run's artifacts. Run again with attach_to_release after the clean-Mac check."
-            fi
-          else
-            gh release create "v$RELEASE_VERSION" "${files[@]}" \
-              --target "$GITHUB_SHA" --draft --title "DroboDriverKit $RELEASE_VERSION" --notes-file packaging/notes.txt
-          fi
       - name: Remove temporary credentials
         if: always()
         run: |

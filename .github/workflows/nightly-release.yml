@@ -28,7 +28,7 @@ concurrency:
 jobs:
   tag:
     name: Tag when there are new commits
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.ref_name == github.event.repository.default_branch && vars.RELEASE_SIGNING_ENABLED != 'true'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
