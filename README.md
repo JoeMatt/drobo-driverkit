@@ -73,7 +73,7 @@ Screenshots use the app's built-in demo data (`-demo healthy`).
 | Menu bar panel, background monitoring, notifications, webhook alerts, open at login | In the app (Settings) |
 | Events log and performance history | In the app. Recorded by the app while it runs; it does not read the Drobo's own log |
 | Update checks (release or nightly channel) | Tells you when a newer version exists; installing it still means rebuilding |
-| A ready-to-run download | **Not available yet**, see below |
+| A ready-to-run download | Check the latest release for a signed DMG |
 
 In short: today this is a way to **get your data off** a Drobo 8D using a current Mac, and to
 see what state the unit is in while you do.
@@ -153,25 +153,15 @@ the raw status pages, to a JSON file. The Drobo's serial number and name are ove
 model strings are kept; volume names are not included. Nothing is sent to the Drobo or uploaded.
 Attach that file to bug reports.
 
-## Why there is no download yet
+## Signed downloads
 
-Apple controls which developers may ship hardware drivers. Anyone with a paid developer account
-can build and run a driver like this one on **their own** Macs. Shipping one build that works on
-**everyone's** Mac needs Apple to grant extra "distribution" entitlements for this specific
-hardware. That request is pending. Until it is granted, a notarized download cannot exist, no
-matter who builds it.
+Look for a signed DMG under [the latest release](https://github.com/JoeMatt/drobo-driverkit/releases/latest).
+If the release has only source archives, follow the source build instructions below. Existing
+source-built copies need to install the first signed DMG manually. Developer ID builds check
+for signed updates through the app menu or Settings.
 
-The distribution request was submitted to Apple on 2026-11-18. Release packaging is prepared in
-`scripts/release.py`: it validates the Apple profiles, signs the app and driver, notarizes and
-staples the app and DMG, then writes a ZIP and SHA-256 checksums. The manual workflow creates
-a draft release and stays disabled until distribution signing is configured.
-
-The [release instructions](packaging/release-instructions.txt) cover local signing and optional
-CI secrets. Signing and notarization credentials are configured; distribution profiles are pending. Unsigned preview DMGs have been built and checked;
-they cannot activate a driver under normal security. Developer ID notarization and clean-Mac
-activation remain untested while approval is pending.
-
-For now, the installation instructions below use development signing on your own registered Mac.
+The [release instructions](packaging/release-instructions.txt) cover Apple distribution
+profiles, notarization, and publishing the tested artifacts.
 
 ## What you need
 
@@ -310,11 +300,8 @@ development teams do not support the System Extension capability*, and the devel
 no Certificates, Identifiers & Profiles section to do step 3 in. Nothing in this project can
 change that. You have three choices:
 
-1. **Wait for the notarized download.** Once Apple grants the distribution request (see
-   [Why there is no download yet](#why-there-is-no-download-yet)), nobody will need an account
-   or a build. Watch the repository's releases to hear about it.
-2. **Join the Apple Developer Program** (US $99/year) and follow the steps above. This is the
-   only route that works today with your Mac's security left alone.
+1. **Use the signed download when available.** Check [Signed downloads](#signed-downloads) for the DMG.
+2. **Join the Apple Developer Program** (US $99/year) and follow the source build steps above.
 3. **Build with local signing and turn System Integrity Protection off.** Free, but read the
    rest of this section first.
 

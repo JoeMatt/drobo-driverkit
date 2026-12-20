@@ -151,6 +151,10 @@ decoded.
 
 The app can report installed driver versions, approval and removal state, register the volume helper at launch and report its registration (with a Set Up button while it is not enabled), and open the relevant System Settings pane. Hardware verification of this setup flow is pending.
 
+## Signed app updates
+
+Developer ID builds use a Sparkle-signed update feed and verify the archive before extracting it. Signed distribution and live updates need verification after the Apple PCI grant is assigned.
+
 ## Distribution packaging
 
 | Feature | Status |

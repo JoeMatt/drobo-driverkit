@@ -10,6 +10,9 @@ packages:
   DriveLink:
     url: https://github.com/JoeMatt/drivelink
     minorVersion: 0.1.0
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 settings:
   base:
     DEVELOPMENT_TEAM: S32Z3HMYVQ
@@ -77,6 +80,7 @@ targets:
           EOF
     dependencies:
       - package: DriveLink
+      - package: Sparkle
       - target: DroboCLI
         embed: true
         copy:

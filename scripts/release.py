@@ -8,6 +8,8 @@ package: require distribution profiles, sign inside-out, notarize and staple app
 Profiles and certificates remain outside the source tree. This script never exports keys.
 """
 import argparse
+import base64
+import binascii
 import datetime as dt
 import hashlib
 import json
@@ -165,11 +167,32 @@ def check_certificate(path, profile, output, label):
     for cert in output.glob(label + '-certificate-*'):
         cert.unlink()
 
+def configure_updates(app, public_key):
+    plist = app / 'Contents/Info.plist'
+    info = read_plist(plist)
+    info.update({
+        'SUFeedURL': 'https://github.com/JoeMatt/drobo-driverkit/releases/latest/download/appcast.xml',
+        'SUPublicEDKey': public_key,
+        'SURequireSignedFeed': True,
+        'SUVerifyUpdateBeforeExtraction': True,
+        'SUEnableAutomaticChecks': False,
+        'SUAutomaticallyUpdate': False,
+    })
+    plist.write_bytes(plistlib.dumps(info, sort_keys=False))
+
+
 def package(config, args, output):
     host_path, driver_path, host_profile, driver_profile, host_ent, driver_ent, matches = load_profiles(config, args)
     require(args.identity and (args.identity.startswith('Developer ID Application:') or re.fullmatch(r'[0-9A-Fa-f]{40}', args.identity)), 'Supply --identity with a Developer ID Application certificate name or SHA-1 fingerprint')
     require(args.notary_profile, 'Supply --notary-profile before building a distribution release')
+    public_key = os.environ.get('SPARKLE_PUBLIC_KEY', '').strip()
+    try:
+        valid_key = len(base64.b64decode(public_key, validate=True)) == 32
+    except binascii.Error:
+        valid_key = False
+    require(valid_key, 'Set SPARKLE_PUBLIC_KEY to the release update verification key')
     app, stage, version = build(config, output)
+    configure_updates(app, public_key)
     if args.version:
         require(version == args.version, 'Requested release version differs from project.yml')
     driver = app / 'Contents/Library/SystemExtensions' / (config['driver_id'] + '.dext')
@@ -192,6 +215,10 @@ def package(config, args, output):
     shutil.copyfile(driver_path, driver / 'embedded.provisionprofile')
     for label, ent in [('host', host_ent), ('driver', driver_ent)]:
         (output / (label + '-entitlements.plist')).write_bytes(plistlib.dumps(ent))
+    sparkle = app / 'Contents/Frameworks/Sparkle.framework/Versions/B'
+    for component in [sparkle / 'Autoupdate', sparkle / 'Updater.app',
+                      *sorted((sparkle / 'XPCServices').glob('*.xpc')), sparkle]:
+        run(['codesign', '--force', '--sign', args.identity, '--timestamp', '--options', 'runtime', component])
     # No --deep signing: sign each executable from the inside out.
     # The helper runs as root and holds its caller to its own team, so it must carry this
     # identity and exactly the identifier the app expects.
