@@ -478,10 +478,40 @@ struct MachinePicker: View {
 }
 
 /// The menu bar icon, following whichever Drobo is shown.
+enum MenuIconStyle: String, CaseIterable {
+    case filled = "Filled"
+    case outline = "Outline"
+    case color = "Color"
+
+    static let initial = MenuIconStyle.filled
+
+    var image: Image {
+        Image("MenuDrobo" + rawValue)
+    }
+}
+
+struct MenuIconPicker: View {
+    @AppStorage("menuIconStyle") private var style = MenuIconStyle.initial
+
+    var body: some View {
+        Picker("Menu bar icon style", selection: $style) {
+            ForEach(MenuIconStyle.allCases, id: \.self) { choice in
+                Text(choice.rawValue).tag(choice)
+            }
+        }
+    }
+}
+
 struct MenuBarLabel: View {
+    @AppStorage("menuIconStyle") private var style = MenuIconStyle.initial
     @ObservedObject var model: DashboardModel
 
     var body: some View {
-        Image(systemName: model.menuBarSymbol)
+        let symbol = model.menuBarSymbol
+        if symbol.contains(".badge.") {
+            Image(systemName: symbol)
+        } else {
+            style.image.accessibilityLabel("Drobo")
+        }
     }
 }

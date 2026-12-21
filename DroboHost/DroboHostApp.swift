@@ -228,6 +228,7 @@ struct PreferencesView: View {
                 Text("Quit completely").tag("quit")
             }
             if showMenuBarItem {
+                MenuIconPicker()
                 CloseBehaviorControls(store: AppDelegate.menuBarMode.store)
             }
             Toggle("Give Drobo volumes a Drobo icon in Finder", isOn: $automaticIcons)
