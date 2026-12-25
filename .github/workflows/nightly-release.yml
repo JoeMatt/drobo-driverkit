@@ -3,6 +3,9 @@ name: Nightly release
 # Every night: when master has commits that the latest version tag does not, raise the version
 # in project.yml, tag it and publish the release page. Nothing happens on a night with no new
 # commits, or while the Build workflow has not passed for the newest commit.
+# Once RELEASE_SIGNING_ENABLED is true, the tag instead starts the "Release (Developer ID,
+# notarized draft)" workflow, which builds the signed, notarized download for that tag.
+# "Stage signed release" then turns a tested build into the release draft.
 # Run it by hand to release now, or to raise the minor or major number instead of the patch.
 # A version already raised by hand in project.yml is tagged as it is.
 on:
@@ -19,7 +22,7 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 concurrency:
   group: nightly-release
@@ -28,7 +31,7 @@ concurrency:
 jobs:
   tag:
     name: Tag when there are new commits
-    if: github.ref_name == github.event.repository.default_branch && vars.RELEASE_SIGNING_ENABLED != 'true'
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -43,9 +46,18 @@ jobs:
           BUMP: ${{ inputs.bump || 'patch' }}
         run: bash scripts/nightly-tag.sh
 
+      # A tag pushed by a workflow does not start other workflows, so the signed build is started here.
+      - name: Start the signed build
+        if: steps.tag.outputs.tag != '' && vars.RELEASE_SIGNING_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh workflow run release.yml --ref "$TAG" -f version="${TAG#v}" -f credentials_only=false
+
+  # The release page without a download, for as long as signing is off.
   publish:
     needs: tag
-    if: needs.tag.outputs.tag != ''
+    if: needs.tag.outputs.tag != '' && vars.RELEASE_SIGNING_ENABLED != 'true'
     uses: ./.github/workflows/tag-release.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
