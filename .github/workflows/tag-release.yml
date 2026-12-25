@@ -3,9 +3,9 @@ name: Release page
 # Pushing a tag vX.Y.Z publishes a GitHub release for it: the notes from
 # docs/releases/X.Y.Z.md (or generated from the commits when there is no such file) and the
 # source archives GitHub attaches itself. It does not build a download. A notarized app that
-# other Macs will load needs Apple's distribution grants; when those exist, the manual
-# "Release (Developer ID, notarized draft)" workflow builds the DMG, and its files can be
-# added to the release this workflow made.
+# other Macs will load needs Apple's distribution grants; when those exist and
+# RELEASE_SIGNING_ENABLED is true, this workflow stands down and the "Release (Developer ID,
+# notarized)" workflow builds the DMG and publishes the release instead.
 # The "Nightly release" workflow calls this one with the tag it has just pushed, because a tag
 # pushed by a workflow does not start other workflows.
 on:

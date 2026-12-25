@@ -36,7 +36,7 @@ LOCAL RELEASE (no certificate/key export required)
 
 RELEASE PAGE (every tag)
 
-Before distribution signing is enabled, the Release page workflow publishes source notes for version tags. Once signing is enabled, use the Developer ID build and Stage signed release workflows. Source notes must never replace the latest signed release, which supplies the update feed.
+Before distribution signing is enabled, the Release page workflow publishes source notes for version tags. Once signing is enabled, the Developer ID workflow publishes the release instead. Source notes must never replace the latest signed release, which supplies the update feed.
 
 GITHUB ACTIONS (optional)
 
@@ -56,13 +56,13 @@ A credentials_only=true run validates the Developer ID certificate, private key,
 
 Generate a dedicated key using Sparkle 2.10.1's generate_keys with --account drobo-driverkit. Store its public key in the SPARKLE_PUBLIC_KEY Actions variable and export the private key to a temporary owner-only file for the SPARKLE_PRIVATE_KEY Actions secret. Keep the original key in Keychain for future releases. Remove the temporary export after uploading it.
 
-After approval and profile setup, set RELEASE_SIGNING_ENABLED=true. Bump MARKETING_VERSION and CURRENT_PROJECT_VERSION in project.yml for the next release. Use a version with no existing public release and ensure the build number is greater than the previous signed release. Run the Developer ID workflow on the release commit with the exact version. It builds and notarizes the DMG and ZIP, verifies that the Sparkle signature matches the app's embedded public key, and saves the signed appcast and checksums with the artifacts.
+After approval and profile setup, set RELEASE_SIGNING_ENABLED=true. The nightly workflow then raises the version in project.yml, tags it and starts the Developer ID workflow for that tag; it can also be run by hand on a release commit with the exact version. The build number must be greater than the previous signed release. The workflow builds and notarizes the DMG and ZIP, verifies that the Sparkle signature matches the app's embedded public key, and publishes them with the signed appcast and checksums as the latest GitHub release. There is no draft step.
 
-FINAL CHECK BEFORE PUBLISHING
+CLEAN-MAC CHECK
 
-Download the artifacts from that run and install the DMG on an Apple silicon Mac that is not registered for development. Leave SIP enabled and Full Security selected. Verify Gatekeeper acceptance, driver activation after approval, Drobo 8D attachment and the helper. Test a Sparkle install from an older Developer ID test build through a signed test feed before publishing. Existing source-built copies need to install the first Developer ID build manually.
+Releases publish automatically, so run this check on the first signed release and after a driver change. Install the DMG on an Apple silicon Mac that is not registered for development. Leave SIP enabled and Full Security selected. Verify Gatekeeper acceptance, driver activation after approval, Drobo 8D attachment and the helper. Test a Sparkle install from an older Developer ID build. Existing source-built copies need to install the first Developer ID build manually.
 
-Run Stage signed release with that successful build's run ID and version. It creates a draft with the tested files, avoiding a second build. Review the draft and publish it as latest. Verify both the public DMG and releases/latest/download/appcast.xml. The README and project site link to the latest release. Never upload DerivedData, staging, profiles, certificates or keys to a release.
+Delete a bad release on GitHub to roll the download link and update feed back to the one before. After the first signed release, verify both the public DMG and releases/latest/download/appcast.xml. The README and project site link to the latest release. Never upload DerivedData, staging, profiles, certificates or keys to a release.
 
 PACKAGING PREVIEW
 

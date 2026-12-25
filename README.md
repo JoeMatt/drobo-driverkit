@@ -161,7 +161,7 @@ source-built copies need to install the first signed DMG manually. Developer ID 
 for signed updates through the app menu or Settings.
 
 The [release instructions](packaging/release-instructions.txt) cover Apple distribution
-profiles, notarization, and publishing the tested artifacts.
+profiles, notarization, and how releases are published.
 
 ## What you need
 
@@ -439,8 +439,9 @@ Layout:
 - `project.yml`: [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec; the `.xcodeproj` is
   generated from it.
 - `.github/workflows/build.yml`: compile check on every push.
-- `.github/workflows/release.yml`: manual Developer ID signing and notarization pipeline,
-  disabled until Apple grants distribution entitlements. Produces a draft release.
+- `.github/workflows/release.yml`: Developer ID signing and notarization pipeline, disabled
+  until Apple grants distribution entitlements. The nightly starts it for each new version
+  and it publishes the release.
 
 Compile without signing:
 
