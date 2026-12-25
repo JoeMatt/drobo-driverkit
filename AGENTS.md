@@ -91,7 +91,8 @@ All of these cost a driver version; details in protocol notes 11.3 and 11.6.
   `SetProperties` (`DroboStatus`, `DroboHealth`) and read it with `ioreg`.
 - Each `IOPCIDevice::MemoryRead32` is a kernel round trip; use the mapped BAR helpers
   (`Reg32`, `Port32`).
-- The driver is arm64 only. Never add an arm64e slice.
+- The driver is arm64 only. Never add an arm64e slice. The app, `drobo` and the helper are
+  universal (arm64 and x86_64) so an Intel Mac can manage a Drobo on a paired Mac.
 
 ## Conventions
 

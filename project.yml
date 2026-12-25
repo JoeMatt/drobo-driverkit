@@ -151,8 +151,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: DroboDriver/DroboDriver.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         CLANG_CXX_LANGUAGE_STANDARD: gnu++20
-        # Apple silicon only: the Drobo's own kext still covers Intel Macs. Never add arm64e,
-        # an arm64e slice breaks loading with SIP on.
+        # The driver is Apple silicon only. Its DMA setup assumes 16K pages and it has never
+        # been loaded on an Intel Mac. The app, `drobo` and the helper are universal so an Intel
+        # Mac can manage a Drobo on a paired Mac. Never add arm64e: that slice breaks loading
+        # with SIP on.
         ARCHS: arm64
     dependencies:
       - sdk: DriverKit.framework

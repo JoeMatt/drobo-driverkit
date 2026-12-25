@@ -819,6 +819,7 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Button("Activate") { model.activate() }
+                        .disabled(!ExtensionModel.driverSupported)
                         .buttonStyle(PillButtonStyle(kind: snapshot.driverPresent ? .quiet : .primary, icon: "arrow.up.right"))
                     Button("Deactivate") { model.deactivate() }
                         .buttonStyle(PillButtonStyle())

@@ -118,7 +118,7 @@ def build(config, output):
     derived = output / 'DerivedData'
     run(['xcodebuild', '-project', config['project'], '-scheme', config['scheme'],
          '-configuration', 'Release', '-derivedDataPath', derived,
-         'CODE_SIGNING_ALLOWED=NO', 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES', 'build'])
+         'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=NO', 'build'])
     source = derived / 'Build/Products/Release' / (config['product'] + '.app')
     require(source.is_dir(), 'Build did not produce the expected app')
     stage = output / 'staging'
@@ -204,6 +204,10 @@ def package(config, args, output):
     require(helper_plist.is_file(), 'Missing the privileged helper launchd plist')
     helper_plist_check(read_plist(helper_plist), config['app_id'], config['helper'])
     require(run(['lipo', '-archs', driver / config['driver_id']], capture=True).decode().strip() == 'arm64', 'Driver must contain exactly arm64 (no arm64e)')
+    # Everything but the driver also runs on Intel, to manage a Drobo on a paired Mac.
+    for binary in (app / 'Contents/MacOS' / config['product'], cli, helper):
+        found = sorted(run(['lipo', '-archs', binary], capture=True).decode().split())
+        require(found == ['arm64', 'x86_64'], f'{binary.name} must contain exactly arm64 and x86_64, found {" ".join(found)}')
     # An 8D-only PCI grant is enough: remove unapproved optional hardware personalities.
     if matches:
         path = driver / 'Info.plist'
@@ -243,7 +247,7 @@ def package(config, args, output):
     run(['spctl', '--assess', '--type', 'execute', '--verbose=2', app])
     (stage / 'Install.txt').write_text(config['install_text'])
     shutil.copyfile(ROOT / 'LICENSE', stage / 'LICENSE.txt')
-    stem = f'{config["product"]}-{version}-arm64'
+    stem = f'{config["product"]}-{version}-universal'
     dmg = output / (stem + '.dmg')
     make_dmg(stage, dmg, config['product'])
     run(['codesign', '--sign', args.identity, '--timestamp', dmg])
@@ -284,7 +288,7 @@ def main():
         app, stage, version = build(config, output)
         (stage / 'UNSIGNED-PREVIEW.txt').write_text('PACKAGING PREVIEW ONLY. NOT A PUBLIC RELEASE.\nThis app is unsigned and cannot activate its driver with normal macOS security. Do not install it.\n')
         shutil.copyfile(ROOT / 'LICENSE', stage / 'LICENSE.txt')
-        make_dmg(stage, output / f'{config["product"]}-{version}-arm64-UNSIGNED-PREVIEW.dmg', config['product'] + ' Preview')
+        make_dmg(stage, output / f'{config["product"]}-{version}-universal-UNSIGNED-PREVIEW.dmg', config['product'] + ' Preview')
         print('Unsigned packaging preview only. No signing, notarization or publication was performed.')
 
 if __name__ == '__main__':
