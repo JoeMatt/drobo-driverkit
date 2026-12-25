@@ -20,8 +20,8 @@ settings:
     # changing it and DEVELOPMENT_TEAM, here or on the xcodebuild command line.
     DROBO_APP_ID: com.joemattiello.DroboDriverKit
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.34.6"
-    CURRENT_PROJECT_VERSION: "47"
+    MARKETING_VERSION: "0.34.7"
+    CURRENT_PROJECT_VERSION: "48"
 targets:
   DroboHost:
     type: application
