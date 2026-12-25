@@ -990,7 +990,16 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
     /// so changing the bundle ID prefix needs no code change.
     static let driverIdentifier = (Bundle.main.bundleIdentifier ?? "com.joemattiello.DroboDriverKit") + ".driver"
 
-    @Published var status = "Use Activate after installing or updating the app."
+    /// The driver is built for Apple silicon only. On an Intel Mac the app still shows and
+    /// manages the Drobo on a paired Mac (see Remote.swift).
+    #if arch(arm64)
+    static let driverSupported = true
+    #else
+    static let driverSupported = false
+    #endif
+    static let unsupportedText = "The driver runs on Apple silicon only, so a Drobo plugged into this Intel Mac is not handled by it. This Mac can still manage a Drobo on a paired Mac: Settings → Other Macs."
+
+    @Published var status = ExtensionModel.driverSupported ? "Use Activate after installing or updating the app." : ExtensionModel.unsupportedText
     @Published var busy = false
 
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DroboDriverKit", category: "host")
@@ -1041,6 +1050,7 @@ final class ExtensionModel: NSObject, ObservableObject, OSSystemExtensionRequest
     }
 
     func activate() {
+        guard Self.driverSupported else { status = Self.unsupportedText; return }
         submit(.activationRequest(forExtensionWithIdentifier: Self.driverIdentifier, queue: .main),
                label: "Activation")
     }

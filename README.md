@@ -69,7 +69,7 @@ Screenshots use the app's built-in demo data (`-demo healthy`).
 | Firmware updates | Not supported. Erasing or reformatting an existing volume works from Disk Utility once writing is on |
 | Other Thunderbolt Drobos (5D, 5D3, Mini) | **Untested, probably fine.** The driver now attaches to them; see [Other models](#other-models) |
 | USB Drobos | No driver needed: macOS mounts them itself. The app and `drobo` cannot show them: that needs a second driver, which is not started |
-| Intel Macs | Not supported; use Drobo's original driver there |
+| Intel Macs | The app and `drobo` run on Intel and can manage a Drobo on a [paired Mac](#a-drobo-on-another-mac). The driver does not: a Drobo plugged into an Intel Mac is not handled by this project. See [Intel Macs](#intel-macs) |
 | Menu bar panel, background monitoring, notifications, webhook alerts, open at login | In the app (Settings) |
 | Events log and performance history | In the app. Recorded by the app while it runs; it does not read the Drobo's own log |
 | Update checks (release or nightly channel) | Tells you when a newer version exists; installing it still means rebuilding |
@@ -165,7 +165,8 @@ profiles, notarization, and publishing the tested artifacts.
 
 ## What you need
 
-- An Apple silicon Mac (M1 or later) running macOS 14 or later.
+- An Apple silicon Mac (M1 or later) running macOS 14 or later, for the Mac the Drobo is plugged
+  into. See [Intel Macs](#intel-macs).
 - A Drobo 8D and a real **Thunderbolt 3** cable (lightning-bolt logo). A plain USB-C cable looks
   the same and will not work.
 - A paid **Apple Developer Program** membership (US $99/year). A free Apple ID is not enough:
@@ -385,6 +386,20 @@ ioreg -r -c IOUserSCSIParallelInterfaceController -l -w0 | grep DroboStatus
 
 Open DroboDriverKit and click **Deactivate**, then delete the app from Applications.
 
+## Intel Macs
+
+The driver is Apple silicon only. A Drobo plugged into an Intel Mac is **not handled by this
+driver**, and the app's Activate button is turned off there. An Intel driver could be built
+(DriverKit supports it), but this one assumes Apple silicon's 16K memory pages when it sets up
+its buffers and there is no Intel Mac with a Drobo here to test on, so it is not shipped.
+Drobo's original driver was written for Intel Macs; which macOS versions it still loads on has
+not been checked here.
+
+The app, the `drobo` command and the helper are universal, so an Intel Mac running macOS 14 or
+later can show and manage the Drobo on a [paired Mac](#a-drobo-on-another-mac). The Intel
+build is compiled and checked in CI (the command is run under Rosetta); it has not been run on
+an Intel Mac.
+
 ## Other models
 
 **Other Thunderbolt Drobos (5D, 5D3, Mini): not tested, probably fine.** Drobo's own driver
@@ -453,5 +468,5 @@ With remote access enabled, Drobo DriverKit uses [DriveLink](https://github.com/
 | Tool | What it does | Links |
 | --- | --- | --- |
 | **Drive Manager** | Every drive, the port and hub it is on, its volumes, speed and free space. Verified copies between drives. | [Project page](https://joemattiello.dev/DriveManager/) · [Source](https://github.com/JoeMatt/DriveManager) |
-| **USBSmart** | SMART health, temperature and wear for SATA drives in USB docks on Apple silicon. | [Project page](https://joemattiello.dev/usbsmart/) · [Source](https://github.com/JoeMatt/usbsmart) |
+| **USBSmart** | SMART health, temperature and wear for SATA drives in USB docks on Apple silicon and Intel Macs. | [Project page](https://joemattiello.dev/usbsmart/) · [Source](https://github.com/JoeMatt/usbsmart) |
 | **Drobo DriverKit** | DriverKit driver and dashboard for the Drobo 8D Thunderbolt array on Apple silicon. | [Project page](https://joemattiello.dev/drobo-driverkit/) · [Source](https://github.com/JoeMatt/drobo-driverkit) |

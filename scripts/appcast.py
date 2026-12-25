@@ -15,7 +15,7 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not build.isdecimal()
     raise SystemExit("Invalid release version or build number")
 if len(base64.b64decode(signature, validate=True)) != 64:
     raise SystemExit("Invalid update signature")
-path = Path("build/release") / f"DroboDriverKit-{version}-arm64.zip"
+path = Path("build/release") / f"DroboDriverKit-{version}-universal.zip"
 url = f"https://github.com/JoeMatt/drobo-driverkit/releases/download/v{version}/{path.name}"
 
 rss = ET.Element("rss", version="2.0")
@@ -25,7 +25,6 @@ item = ET.SubElement(channel, "item")
 ET.SubElement(item, "title").text = f"DroboDriverKit {version}"
 ET.SubElement(item, f"{{{SPARKLE}}}version").text = build
 ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
-ET.SubElement(item, f"{{{SPARKLE}}}hardwareRequirements").text = "arm64"
 ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "14.0"
 ET.SubElement(item, "enclosure", {
     "url": url,

@@ -45,10 +45,10 @@ jobs:
       - name: Download and verify the tested artifacts
         run: |
           set -euo pipefail
-          gh run download "$RUN_ID" --name "DroboDriverKit-$VERSION-arm64" --dir tested
+          gh run download "$RUN_ID" --name "DroboDriverKit-$VERSION-universal" --dir tested
           cd tested
           shasum -a 256 -c SHA256SUMS.txt
-          xcrun stapler validate "DroboDriverKit-$VERSION-arm64.dmg"
+          xcrun stapler validate "DroboDriverKit-$VERSION-universal.dmg"
           test -s appcast.xml
       - name: Create the release draft
         run: |
@@ -65,6 +65,6 @@ jobs:
           printf '\n' >> "$notes"
           cat packaging/notes.txt >> "$notes"
           gh release create "$tag" \
-            "tested/DroboDriverKit-$VERSION-arm64.dmg" "tested/DroboDriverKit-$VERSION-arm64.zip" \
+            "tested/DroboDriverKit-$VERSION-universal.dmg" "tested/DroboDriverKit-$VERSION-universal.zip" \
             tested/SHA256SUMS.txt tested/appcast.xml \
             --target "$RELEASE_SHA" --draft --title "DroboDriverKit $VERSION" --notes-file "$notes"
