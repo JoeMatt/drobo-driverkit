@@ -47,6 +47,30 @@ jobs:
             -configuration Release -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build
 
+      # The app, the command and the helper run on Apple silicon and Intel. The driver is
+      # Apple silicon only, and must never carry arm64e: that slice breaks loading with SIP on.
+      - name: Architectures
+        run: |
+          set -euo pipefail
+          app=build/Build/Products/Release/DroboDriverKit.app
+          for binary in DroboDriverKit drobo DroboHelper; do
+            archs=$(lipo -archs "$app/Contents/MacOS/$binary" | tr ' ' '\n' | sort | xargs)
+            echo "$binary: $archs"
+            test "$archs" = "arm64 x86_64"
+          done
+          driver="$app/Contents/Library/SystemExtensions/com.joemattiello.DroboDriverKit.driver.dext/com.joemattiello.DroboDriverKit.driver"
+          test "$(lipo -archs "$driver")" = arm64
+
+      # The runner is Apple silicon, so the Intel command runs under Rosetta where it is installed.
+      - name: Intel command runs
+        run: |
+          set -euo pipefail
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::warning::Rosetta is not installed; the Intel slice was compiled but not run."
+            exit 0
+          fi
+          arch -x86_64 build/Build/Products/Release/DroboDriverKit.app/Contents/MacOS/drobo --help
+
       # The built app must contain the privileged helper and the launchd plist that registers it.
       - name: Privileged helper is embedded
         run: |

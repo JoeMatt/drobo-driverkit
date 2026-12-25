@@ -144,7 +144,7 @@ jobs:
           (cd "$tools" && echo '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  Sparkle-2.10.1.tar.xz' | shasum -a 256 -c -)
           tar -xf "$tools/Sparkle-2.10.1.tar.xz" -C "$tools" bin/sign_update
           signer="$tools/bin/sign_update"
-          archive="build/release/DroboDriverKit-$VERSION-arm64.zip"
+          archive="build/release/DroboDriverKit-$VERSION-universal.zip"
           plist="build/release/staging/DroboDriverKit.app/Contents/Info.plist"
           BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
           public_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")"
@@ -157,7 +157,7 @@ jobs:
         if: ${{ !inputs.credentials_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: DroboDriverKit-${{ inputs.version }}-arm64
+          name: DroboDriverKit-${{ inputs.version }}-universal
           path: |
             build/release/DroboDriverKit-*.dmg
             build/release/DroboDriverKit-*.zip
