@@ -1,4 +1,4 @@
-name: Release (Developer ID, notarized draft)
+name: Release (Developer ID, notarized)
 
 # Remains disabled until Apple's distribution grants and both Developer ID profiles exist.
 # Required variables: RELEASE_SIGNING_ENABLED=true and RELEASE_IDENTITY (certificate SHA-1).
@@ -8,7 +8,10 @@ name: Release (Developer ID, notarized draft)
 # RELEASE_HOST_PROFILE_BASE64, RELEASE_DRIVER_PROFILE_BASE64
 # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64
 # The certificate must be present in both profiles. No development profiles are accepted.
-# This workflow stages artifacts. The publish workflow uses the tested build run without rebuilding.
+# A full run PUBLISHES the release as latest, so /releases/latest and the update feed
+# (releases/latest/download/appcast.xml) move to it with no manual step. The nightly workflow
+# starts it for each new tag. The hosted Mac cannot activate the driver, so a bad release is
+# rolled back by deleting it on GitHub.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +26,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: distribution-release
@@ -165,6 +168,29 @@ jobs:
             build/release/appcast.xml
             build/release/*-notarization.json
           if-no-files-found: error
+      - name: Publish release
+        if: ${{ !inputs.credentials_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          notes="$RUNNER_TEMP/drobo-release-notes.txt"
+          : > "$notes"
+          if [[ -f "docs/releases/$VERSION.md" ]]; then cat "docs/releases/$VERSION.md" > "$notes"; fi
+          printf '\n' >> "$notes"
+          cat packaging/notes.txt >> "$notes"
+          files=(build/release/DroboDriverKit-*.dmg build/release/DroboDriverKit-*.zip \
+            build/release/SHA256SUMS.txt build/release/appcast.xml)
+          # A source-only release page may already exist for this tag; give it the signed files.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+            gh release edit "$tag" --draft=false --latest --title "DroboDriverKit $VERSION" --notes-file "$notes"
+          else
+            gh release create "$tag" "${files[@]}" \
+              --target "$GITHUB_SHA" --latest --title "DroboDriverKit $VERSION" --notes-file "$notes"
+          fi
       - name: Remove temporary credentials
         if: always()
         run: |

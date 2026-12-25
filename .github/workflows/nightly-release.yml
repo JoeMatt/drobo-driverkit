@@ -4,8 +4,8 @@ name: Nightly release
 # in project.yml, tag it and publish the release page. Nothing happens on a night with no new
 # commits, or while the Build workflow has not passed for the newest commit.
 # Once RELEASE_SIGNING_ENABLED is true, the tag instead starts the "Release (Developer ID,
-# notarized draft)" workflow, which builds the signed, notarized download for that tag.
-# "Stage signed release" then turns a tested build into the release draft.
+# notarized)" workflow, which builds the signed, notarized download for that tag and publishes
+# it as the latest release.
 # Run it by hand to release now, or to raise the minor or major number instead of the patch.
 # A version already raised by hand in project.yml is tagged as it is.
 on:
