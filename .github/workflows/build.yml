@@ -45,7 +45,7 @@ jobs:
         run: |
           xcodebuild -project DroboDriverKit.xcodeproj -scheme DroboHost \
             -configuration Release -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO build
 
       # The app, the command and the helper run on Apple silicon and Intel. The driver is
       # Apple silicon only, and must never carry arm64e: that slice breaks loading with SIP on.
