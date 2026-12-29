@@ -404,6 +404,8 @@ final class DashboardModel: ObservableObject {
     /// macOS is still mounting), and how long each further try waits. The driver refuses the
     /// change while a disk is busy, which is usual in the first seconds.
     static let restoreDelays: [TimeInterval] = [6, 20, 45]
+    /// How long a restore waits for the Drobo's health status before it gives up.
+    static let restoreHealthWait: TimeInterval = 90
     private var awaitingCommand: (count: UInt64, name: String)?
     /// The volume change waiting for the person to confirm it (shown as a sheet), and the one
     /// sent and waiting for the Drobo's answer.
@@ -1057,8 +1059,18 @@ final class DashboardModel: ObservableObject {
         refresh()
     }
 
+    /// Stops this connection's restore without sending anything, leaving the switches on the
+    /// saved choice so "Apply Write Access…" is offered.
+    private func holdRestore(_ target: Set<Int>, message text: String, event: String) {
+        restoreSettled = true
+        pendingWritable = target
+        writableSeeded = true
+        message = text
+        events.add(.info, "Write access not restored yet", event)
+    }
+
     /// Once per connection: turns writing back on for the volumes it was chosen for. It only
-    /// ever adds units, waits while the Drobo has no redundancy, and gives up after a few
+    /// ever adds units, waits while the Drobo has no redundancy or its health is unknown, and gives up after a few
     /// tries, leaving the switches set so "Apply Write Access…" finishes it by hand.
     private func restoreWriteAccess(_ latest: DroboSnapshot, now: Date) {
         guard latest.ready, !latest.serial.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -1081,11 +1093,18 @@ final class DashboardModel: ObservableObject {
             restoreSettled = true
             return
         }
+        // Unknown health is not good health: the driver can be ready, with disks, before its
+        // status page has been read, or after it stopped asking. Wait for it, and after a while
+        // leave the decision to the person rather than turn writing on without knowing.
+        guard latest.statusFlags != nil else {
+            guard let since = restoreReadySince, now.timeIntervalSince(since) >= Self.restoreHealthWait else { return }
+            holdRestore(target, message: "Saved write access is waiting: the Drobo has not reported its health. Apply Write Access on the Volumes tab turns it on anyway.",
+                        event: "The Drobo has not reported its health, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
+            return
+        }
         if Self.isFragile(latest) {
-            restoreSettled = true
-            pendingWritable = target
-            message = "Saved write access is waiting: the Drobo has no redundancy right now. Apply Write Access on the Volumes tab turns it on anyway."
-            events.add(.info, "Write access not restored yet", "The Drobo has no redundancy right now, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
+            holdRestore(target, message: "Saved write access is waiting: the Drobo has no redundancy right now. Apply Write Access on the Volumes tab turns it on anyway.",
+                        event: "The Drobo has no redundancy right now, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
             return
         }
         restoreAttempts += 1
@@ -1104,7 +1123,10 @@ final class DashboardModel: ObservableObject {
                 self.message = "Restoring saved write access: \(failure) Trying again shortly."
             } else {
                 self.restoreSettled = true
+                // `sendWritable` refreshes after this and would set the switches back to what
+                // the driver has, hiding "Apply Write Access…": keep them on the target.
                 self.pendingWritable = target
+                self.writableSeeded = true
                 self.message = "Saved write access was not restored: \(failure) Apply Write Access on the Volumes tab tries again; volumes that were ejected can be mounted there."
                 self.events.add(.warning, "Write access was not restored", failure)
             }

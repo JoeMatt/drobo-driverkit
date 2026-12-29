@@ -67,7 +67,8 @@ owner pressing Activate. So:
    "Allow writes on every Drobo volume" from the welcome sheet or Settings) and sends that
    choice again when the Drobo reconnects (`DroboHost/WriteAccess.swift`,
    `DashboardModel.restoreWriteAccess`). Nothing may become writable for someone who never
-   chose, and a restore only ever adds units and waits while the Drobo has no redundancy.
+   chose, and a restore only ever adds units and waits while the Drobo has no redundancy or has not
+   reported its health.
 2. Every MMIO write and every new command sent to the device must be listed in the header
    comment of `DroboSCSIController.cpp`.
 3. Never complete a SCSI task from a response whose slot index and transaction ID do not both
