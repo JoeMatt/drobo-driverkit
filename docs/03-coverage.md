@@ -22,7 +22,7 @@ Every externally visible function of the kext, from its symbol table.
 | Connect / retry until adapter ready | `Connect`, timers | `BringUp` loop | verified |
 | Serial-number check on reconnect | `IsSerialNumberMatch` | not implemented | no |
 | Block reads (READ 6/10/12/16) | `SCSIChannel::BuildDroboRequest` | `QueueIO` | verified |
-| Block writes (WRITE 6/10/12/16) | same | `QueueIO`, opt-in per LUN | unverified |
+| Block writes (WRITE 6/10/12/16) | same | `QueueIO`, opt-in per LUN | **verified** on the 8D: a new volume formatted, written and read back with matching checksums (see Format a new volume and Speed test below), and in use on the maintainer's own volumes |
 | VERIFY 10 | routed to block channel | rejected | no |
 | Splitting I/O larger than max transfer | `QueueRequest` | not needed: transfers capped at 512 KiB | n/a |
 | Multi-entry scatter/gather lists | `BuildDroboRequest` | single entry (the kernel supplies one bus address) | verified |
@@ -128,6 +128,8 @@ publishes its raw bytes under `DroboHealth`.
 | LED brightness | system operations `18` / `21`, level 0 to 9 (protocol notes 11.15) | in the app (Advanced → Settings) since v0.28.0; unverified |
 | SSD (hot data) cache | no command found; Dashboard only shows a status | Summary shows whether the SSD bay holds a healthy drive |
 | Open in Finder | no protocol needed | in the app (Volumes) |
+| Remembering which volumes allow writes | no protocol needed: the driver starts every unit read-only, so the app saves the choice per Drobo and volume and sends the same Allow writes command again after the Drobo connects. A saved choice wins; a volume without one follows "Allow writes on every Drobo volume" (off unless chosen). It only adds units, waits while the Drobo has no redundancy, and stops after three tries | in the app (Volumes, Settings); the choice logic is tested in `tests/write_access`, the restore is implemented, unverified on a Drobo |
+| Welcome sheet | no protocol needed: shown once, with the steps to activate the driver and the choice between read-only and writing on every volume | in the app; looked at with demo data, not run against a Drobo |
 | Drobo-style Finder volume icon with a fullness bar | a `.VolumeIcon.icns` written to the volume | in the app (Volumes → Set Icon), writable volumes only; checked on a disk image, not on a Drobo |
 | Speed test (write and read speed of one volume) | no protocol needed: one large file written and read back with the file cache bypassed | in the app (Volumes → Speed Test…) and as `drobo speedtest <volume>` since v0.31.4, on volumes that allow writes | command **verified** on the 8D (a 5 GB run: 256 MB/s write, 594 MB/s read on an empty pack); the app's sheet is unverified |
 | Request throughput and latency | the driver's own counters in `DroboStatus` | shown (Advanced), live only, no history |

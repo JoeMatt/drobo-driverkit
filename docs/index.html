@@ -299,7 +299,7 @@
         <div class="shell wide reveal"><div class="core">
           <span class="state ok"><i></i>Works</span>
           <p class="pull">Today this makes a Drobo 8D usable on a current Mac: mount its volumes, see what state the unit is in, and set it up again from empty.</p>
-          <p>Volumes mount read-only over Thunderbolt 3 until you turn writing on for one. New volumes can be created and formatted from the app.</p>
+          <p>Volumes mount over Thunderbolt 3, read-only until you allow writing. New volumes can be created and formatted from the app.</p>
         </div></div>
         <div class="shell reveal" style="--d:.08s"><div class="core">
           <span class="state ok"><i></i>Works</span>
@@ -307,9 +307,9 @@
           <p>Capacity, drive bays, rebuild progress and alerts. Per drive: rotation speed, SSD life, error count, firmware and serial. Enclosure temperature and uptime.</p>
         </div></div>
         <div class="shell reveal"><div class="core">
-          <span class="state warn"><i></i>Experimental</span>
+          <span class="state ok"><i></i>Works</span>
           <h3>Writing</h3>
-          <p>Off by default. You enable it per volume in the app. On an 8D a new volume has been formatted, written to and read back with matching checksums. It is still new, so keep a copy of anything on a volume you make writable.</p>
+          <p>Off until you choose it, per volume or for every volume, and the app remembers the choice for the next time the Drobo connects. On an 8D a new volume has been formatted, written to and read back with matching checksums, and the maintainer uses it on their own volumes. It comes with no guarantee, so keep a backup of anything you cannot lose.</p>
         </div></div>
         <div class="shell reveal" style="--d:.08s"><div class="core">
           <span class="state warn"><i></i>Unverified</span>
@@ -427,8 +427,8 @@
         </div></div>
         <div class="shell wide reveal"><div class="core">
           <span class="state warn"><i></i>The rules that do not bend</span>
-          <h3>Writes stay off by default.</h3>
-          <p>They are opt-in per volume and that default does not change. Destructive management commands are out of scope except the three the maintainer asked for (create, delete, reset), and the checks around those are not to be loosened. A pull request that only compiles says so: "compiles; not run on hardware".</p>
+          <h3>Writes stay off until someone chooses.</h3>
+          <p>The driver starts every volume read-only, and the app turns writing on only where a person chose it: per volume, or for every volume from the welcome sheet or Settings. Nothing becomes writable for someone who never chose, and that does not change. Destructive management commands are out of scope except the three the maintainer asked for (create, delete, reset), and the checks around those are not to be loosened. A pull request that only compiles says so: "compiles; not run on hardware".</p>
         </div></div>
         <div class="shell reveal" style="--d:.08s"><div class="core">
           <span class="state info"><i></i>Build check</span>

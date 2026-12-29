@@ -1,0 +1,70 @@
+import Foundation
+
+// Checks for the saved write choices (DroboHost/WriteAccess.swift). Built and run by build.yml:
+//   swiftc DroboHost/WriteAccess.swift tests/write_access/main.swift -o write_access && ./write_access
+// Runs on the build machine only; nothing is read from or sent to a Drobo.
+
+var failures = 0
+func expect(_ condition: @autoclosure () -> Bool, _ what: String, line: Int = #line) {
+    if condition() {
+        print("ok    \(what)")
+    } else {
+        failures += 1
+        print("FAIL  \(what) (line \(line))")
+    }
+}
+
+let serial = "TEST0000"
+let tb: UInt64 = 1_000_000_000_000
+let units = [
+    WriteAccessUnit(unit: 0, bytes: 16 * tb, uniqueID: 1),
+    WriteAccessUnit(unit: 1, bytes: 16 * tb, uniqueID: 2),
+    WriteAccessUnit(unit: 2, bytes: 8 * tb, uniqueID: 3),
+]
+
+// Someone who never chose gets nothing writable.
+var choices = WriteAccessChoices()
+expect(choices.wanted(serial: serial, units: units, automatic: false).isEmpty, "no saved choice, automatic off: nothing is writable")
+expect(choices.wanted(serial: serial, units: units, automatic: true) == [0, 1, 2], "no saved choice, automatic on: every volume")
+expect(choices.wanted(serial: "", units: units, automatic: true).isEmpty, "no serial number: nothing is writable")
+expect(choices.wanted(serial: "   ", units: units, automatic: true).isEmpty, "blank serial number: nothing is writable")
+
+// A saved choice is kept, per volume.
+choices.record(serial: serial, units: units, writable: [1])
+expect(choices.wanted(serial: serial, units: units, automatic: false) == [1], "a saved choice comes back")
+expect(choices.wanted(serial: serial, units: units, automatic: true) == [1], "a saved read-only choice wins over automatic")
+expect(choices.wanted(serial: " \(serial) ", units: units, automatic: false) == [1], "spaces around the serial number do not matter")
+expect(choices.wanted(serial: "OTHER", units: units, automatic: false).isEmpty, "another Drobo has no choices")
+
+// A unit number reused by a different volume does not inherit the old choice.
+let recreated = [WriteAccessUnit(unit: 1, bytes: 16 * tb, uniqueID: 9)]
+expect(choices.wanted(serial: serial, units: recreated, automatic: false).isEmpty, "same unit and size, different Drobo ID: not the same volume")
+let resized = [WriteAccessUnit(unit: 1, bytes: 4 * tb, uniqueID: 2)]
+expect(choices.wanted(serial: serial, units: resized, automatic: false).isEmpty, "same unit, different size: not the same volume")
+let unread = [WriteAccessUnit(unit: 1, bytes: 16 * tb, uniqueID: nil)]
+expect(choices.wanted(serial: serial, units: unread, automatic: false) == [1], "ID not read yet: unit and size are enough")
+
+// Recording one unit leaves the others alone.
+choices.record(serial: serial, units: [units[2]], writable: [2])
+expect(choices.wanted(serial: serial, units: units, automatic: false) == [1, 2], "recording one unit keeps the rest")
+choices.record(serial: serial, units: [units[1]], writable: [])
+expect(choices.wanted(serial: serial, units: units, automatic: false) == [2], "a choice can be turned off again")
+expect(choices.drobos[serial]?.count == 3, "one saved choice per unit")
+choices.record(serial: "", units: units, writable: [0])
+expect(choices.drobos.count == 1, "nothing is saved without a serial number")
+
+// It survives being stored.
+let suite = "drobo.write-access-tests.\(ProcessInfo.processInfo.processIdentifier)"
+let defaults = UserDefaults(suiteName: suite)!
+expect(WriteAccess.load(defaults) == WriteAccessChoices(), "nothing stored: empty choices")
+WriteAccess.save(choices, to: defaults)
+expect(WriteAccess.load(defaults) == choices, "choices survive a save and a load")
+defaults.set(Data("not json".utf8), forKey: WriteAccess.choicesKey)
+expect(WriteAccess.load(defaults) == WriteAccessChoices(), "unreadable stored data: empty choices, nothing writable")
+defaults.removePersistentDomain(forName: suite)
+
+if failures > 0 {
+    print("\(failures) failed")
+    exit(1)
+}
+print("all passed")
