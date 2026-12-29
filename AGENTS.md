@@ -30,9 +30,9 @@ xcodegen generate
 xcodebuild -project DroboDriverKit.xcodeproj -scheme DroboHost -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 ```
 
-That unsigned build is the CI check and the only thing you can run without the hardware. There
-are no unit tests yet (adding host-side tests for the page decoders in `DroboMonitor.swift` is
-a good first PR).
+That unsigned build is the CI check and the only thing you can run without the hardware. The
+only Swift tests are the saved write choices (`tests/write_access`, run by `build.yml`); adding
+host-side tests for the page decoders in `DroboMonitor.swift` is a good first PR.
 
 A diagnostics file (`drobo diagnostics`, or Save Diagnostics… in the app) holds the raw
 management pages with identifiers removed: ask the maintainer for one when you need real
@@ -40,7 +40,8 @@ fixture bytes.
 
 To look at the dashboard without a Drobo, run the built app with made-up data:
 `build/Build/Products/Debug/DroboDriverKit.app/Contents/MacOS/DroboDriverKit -demo healthy`
-(or `-demo rebuilding`; add `-demoTab drives` to open on a tab, or `-demoMenuPanel YES` to show
+(or `-demo rebuilding`; add `-demoTab drives` to open on a tab, `-demoOnboarding YES` for the
+welcome sheet (`-demoOnboardingStep writing` for its second page), or `-demoMenuPanel YES` to show
 the menu bar panel in the window, with `-demoOption YES` for its Option-key view). The UI's design primitives are
 in `DroboHost/Design.swift`.
 
@@ -61,7 +62,14 @@ owner pressing Activate. So:
 
 ## Safety rules (the driver talks to hardware holding someone's data)
 
-1. Writes stay **off by default** and opt-in per LUN. Do not change that default.
+1. Writes stay **off by default** and opt-in. Do not change that default. The driver starts
+   every LUN read-only; the app turns writing on only where a person chose it (per volume, or
+   "Allow writes on every Drobo volume" from the welcome sheet or Settings) and sends that
+   choice again when the Drobo reconnects (`DroboHost/WriteAccess.swift`,
+   `DashboardModel.restoreWriteAccess`). Nothing may become writable for someone who never
+   chose, and a restore only ever adds units and waits while the Drobo has no redundancy or has not
+   reported its health. A choice saved with the Drobo's volume ID applies only to a volume whose
+   ID has been read and matches.
 2. Every MMIO write and every new command sent to the device must be listed in the header
    comment of `DroboSCSIController.cpp`.
 3. Never complete a SCSI task from a response whose slot index and transaction ID do not both

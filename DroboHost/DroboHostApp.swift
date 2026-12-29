@@ -213,6 +213,10 @@ struct PreferencesView: View {
     @AppStorage(AppDelegate.behaviorKey) private var quitBehavior = ""
     @AppStorage(Alerts.webhookKey) private var webhook = ""
     @AppStorage(VolumeIcons.automaticKey) private var automaticIcons = true
+    @AppStorage(WriteAccess.automaticKey) private var automaticWrites = false
+    @AppStorage(WriteAccess.cautionSeenKey) private var writeCautionSeen = false
+    @EnvironmentObject private var remote: RemoteCoordinator
+    @State private var confirmAutomaticWrites = false
     @State private var webhookStatus = ""
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var loginError = ""
@@ -231,6 +235,14 @@ struct PreferencesView: View {
                 MenuIconPicker()
                 CloseBehaviorControls(store: AppDelegate.menuBarMode.store)
             }
+            Toggle("Allow writes on every Drobo volume", isOn: Binding(
+                get: { automaticWrites },
+                set: { on in
+                    // The caution is shown once, the first time writing is turned on anywhere.
+                    if on, !writeCautionSeen { confirmAutomaticWrites = true } else { setAutomaticWrites(on) }
+                }))
+            Text("Writing is turned on each time the Drobo connects, including for new volumes. A volume you set yourself on the Volumes tab keeps that choice either way. With this off, volumes are read-only until you allow writes for them.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Give Drobo volumes a Drobo icon in Finder", isOn: $automaticIcons)
             Text("The icon shows how full the volume is. It is a small file stored on the volume, so it only appears on volumes where you have turned on Allow writes; read-only volumes keep the standard icon.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -286,6 +298,21 @@ struct PreferencesView: View {
         }
         .padding(20)
         .frame(width: 460)
+        .alert("Allow writes on every Drobo volume?", isPresented: $confirmAutomaticWrites) {
+            Button("Allow Writes") {
+                writeCautionSeen = true
+                setAutomaticWrites(true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(WriteAccess.caution + "\n\nIf volumes are mounted now, they are ejected and reappear.")
+        }
+    }
+
+    /// The setting is this Mac's, so it goes to this Mac's Drobo whichever Mac the window shows.
+    private func setAutomaticWrites(_ on: Bool) {
+        automaticWrites = on
+        remote.local.writeAccessSettingChanged()
     }
 }
 
@@ -366,6 +393,20 @@ final class DashboardModel: ObservableObject {
     private var lastSample = Date()
     private var rebuildStart: (date: Date, count: UInt32)?
     private var writableSeeded = false
+    /// Sending the saved write choices again after the Drobo connects (WriteAccess.swift).
+    /// When the driver was first seen ready on this connection, the tries made and the earliest
+    /// time for the next, and whether this connection is settled (done, held or given up).
+    private var restoreReadySince: Date?
+    private var restoreAttempts = 0
+    private var restoreNotBefore = Date.distantPast
+    private var restoreSettled = false
+    /// How long after the driver is ready the first try waits (the volume list has to arrive and
+    /// macOS is still mounting), and how long each further try waits. The driver refuses the
+    /// change while a disk is busy, which is usual in the first seconds.
+    static let restoreDelays: [TimeInterval] = [6, 20, 45]
+    /// How long a restore waits for the Drobo's health status and volume IDs before it goes
+    /// on without them: read-only for whatever it could not check.
+    static let restoreHealthWait: TimeInterval = 90
     private var awaitingCommand: (count: UInt64, name: String)?
     /// The volume change waiting for the person to confirm it (shown as a sheet), and the one
     /// sent and waiting for the Drobo's answer.
@@ -375,7 +416,14 @@ final class DashboardModel: ObservableObject {
 
     /// The app setting behind "Read drive details". The driver forgets it when it restarts.
     static let extendedKey = "readDriveDetails"
-    /// True while the Drobo is rebuilding or has no redundancy.
+    /// True when the Drobo's status is known and current: the page has been read and the
+    /// driver is still polling it (it stops after a timeout and leaves the last page published).
+    static func healthKnown(_ snapshot: DroboSnapshot) -> Bool {
+        snapshot.healthAvailable && snapshot.statusFlags != nil
+    }
+
+    /// True while the Drobo is rebuilding or has no redundancy. Reads a missing status as
+    /// healthy, so anything automatic checks `healthKnown` first.
     static func isFragile(_ snapshot: DroboSnapshot) -> Bool {
         snapshot.isRebuilding || (snapshot.statusFlags ?? 0) & 0x40 != 0
     }
@@ -552,6 +600,7 @@ final class DashboardModel: ObservableObject {
             writableSeeded = true
         }
         if !latest.driverPresent { writableSeeded = false }
+        restoreWriteAccess(latest, now: now)
     }
 
     var writableChanged: Bool { pendingWritable != Set(luns.filter(\.writable).map(\.id)) }
@@ -719,6 +768,8 @@ final class DashboardModel: ObservableObject {
                 self?.writableSeeded = false
                 self?.busy = false
                 self?.refresh()
+                // Formatting allowed writes on the unit: remember that with the other choices.
+                if result.ok { self?.rememberWritable(units: [lun.id], writable: [lun.id]) }
             }
         }
     }
@@ -944,22 +995,190 @@ final class DashboardModel: ObservableObject {
     }
 
     /// Ejects everything, then tells the driver which volumes may be written. The driver
-    /// re-announces the disks so macOS picks up the change.
+    /// re-announces the disks so macOS picks up the change. The choice is remembered and sent
+    /// again the next time this Drobo connects.
     func applyWritable() {
         if forwarded(.applyWritable(units: pendingWritable.sorted())) { return }
-        busy = true
-        let mask = pendingWritable.reduce(UInt32(0)) { $0 | (1 << UInt32($1)) }
-        ejectAll { [weak self] in
+        let units = pendingWritable
+        // The person has decided; a restore still waiting for this connection must not undo it.
+        restoreSettled = true
+        // The choice is for the volumes as they are now: saved under this Drobo and these
+        // volumes, whatever is connected by the time the driver answers.
+        let serial = snapshot.serial
+        let chosenFor = writeAccessUnits()
+        sendWritable(units) { [weak self] failure in
             guard let self else { return }
+            if let failure {
+                self.message = failure
+            } else {
+                self.rememberWritable(serial: serial, units: chosenFor, writable: units)
+                self.message = units.isEmpty ? "All volumes are read-only again."
+                                             : "Writing enabled and remembered. The volumes will reappear in a few seconds."
+            }
+        }
+    }
+
+    /// The eject and the driver command behind `applyWritable` and `restoreWriteAccess`.
+    /// `done` gets nil when the driver took the change, else what went wrong.
+    ///
+    /// The eject takes time, so what was decided is checked again at the moment of sending:
+    /// always that the same Drobo is still connected, and `stillValid` for anything else the
+    /// caller relied on. A change that no longer passes is dropped, not sent late.
+    private func sendWritable(_ units: Set<Int>, stillValid: ((DroboSnapshot) -> String?)? = nil,
+                              done: @escaping (String?) -> Void) {
+        busy = true
+        message = "Ejecting…"
+        let mask = units.reduce(UInt32(0)) { $0 | (1 << UInt32($1)) }
+        let serial = snapshot.serial
+        DroboMonitor.ejectAll { [weak self] failures in
+            guard let self else { return }
+            guard failures.isEmpty else {
+                self.busy = false
+                done("Could not eject " + failures.joined(separator: ", ") + ". Close anything using them and try again.")
+                self.refresh()
+                return
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                if let failure = DroboMonitor.send(.setWritable, argument: mask) {
-                    self.message = failure
+                let fresh = DroboMonitor.snapshot()
+                var failure: String?
+                if !fresh.ready || fresh.serial != serial {
+                    failure = "The Drobo disconnected or changed while its volumes were being ejected. Nothing was sent."
+                } else if let reason = stillValid?(fresh) {
+                    failure = reason
                 } else {
-                    self.message = mask == 0 ? "All volumes are read-only again." : "Writing enabled. The volumes will reappear in a few seconds."
+                    failure = DroboMonitor.send(.setWritable, argument: mask)
                 }
                 self.writableSeeded = false
                 self.busy = false
+                done(failure)
                 self.refresh()
+            }
+        }
+    }
+
+    private func writeAccessUnits(_ ids: [Int]? = nil) -> [WriteAccessUnit] {
+        luns.filter { ids?.contains($0.id) ?? true }
+            .map { WriteAccessUnit(unit: $0.id, bytes: $0.bytes, uniqueID: $0.uniqueID) }
+    }
+
+    /// Saves the choice for the given units of the connected Drobo.
+    private func rememberWritable(units: [Int], writable: Set<Int>) {
+        rememberWritable(serial: snapshot.serial, units: writeAccessUnits(units), writable: writable)
+    }
+
+    private func rememberWritable(serial: String, units: [WriteAccessUnit], writable: Set<Int>) {
+        guard Demo.scenario == nil, mirrorOf == nil else { return }
+        var choices = WriteAccess.load()
+        choices.record(serial: serial, units: units, writable: writable)
+        WriteAccess.save(choices)
+    }
+
+    /// Remembers the volumes that allow writes right now. For someone who turned writing on
+    /// before choices were saved: the welcome sheet tells them so and calls this.
+    func rememberCurrentWriteAccess() {
+        let writable = luns.filter(\.writable).map(\.id)
+        rememberWritable(units: writable, writable: Set(writable))
+    }
+
+    /// Called when the "every volume" setting changes, so it takes effect on the connected Drobo.
+    func writeAccessSettingChanged() {
+        guard mirrorOf == nil else { return }
+        restoreSettled = false
+        restoreAttempts = 0
+        restoreNotBefore = Date()
+        refresh()
+    }
+
+    /// Stops this connection's restore without sending anything, leaving the switches on the
+    /// saved choice so "Apply Write Access…" is offered.
+    private func holdRestore(_ target: Set<Int>, message text: String, event: String) {
+        restoreSettled = true
+        pendingWritable = target
+        writableSeeded = true
+        message = text
+        events.add(.info, "Write access not restored yet", event)
+    }
+
+    /// Once per connection: turns writing back on for the volumes it was chosen for. It only
+    /// ever adds units, waits while the Drobo has no redundancy or its health is unknown, and gives up after a few
+    /// tries, leaving the switches set so "Apply Write Access…" finishes it by hand.
+    private func restoreWriteAccess(_ latest: DroboSnapshot, now: Date) {
+        guard latest.ready, !latest.serial.trimmingCharacters(in: .whitespaces).isEmpty else {
+            restoreReadySince = nil
+            restoreAttempts = 0
+            restoreSettled = false
+            return
+        }
+        if restoreReadySince == nil {
+            restoreReadySince = now
+            restoreNotBefore = now.addingTimeInterval(Self.restoreDelays[0])
+        }
+        guard !restoreSettled, now >= restoreNotBefore, !busy, !luns.isEmpty,
+              awaitingVolume == nil, volumeRequest == nil, formatRequest == nil, speedTest == nil else { return }
+
+        let current = Set(luns.filter(\.writable).map(\.id))
+        let choices = WriteAccess.load()
+        let waited = restoreReadySince.map { now.timeIntervalSince($0) >= Self.restoreHealthWait } ?? true
+        // A choice saved with the Drobo's volume ID is only for that volume. Until the volume
+        // list has been read the ID is missing, so wait for it; if it never comes (the Drobo
+        // can refuse that page), such a volume stays read-only whatever the setting for every
+        // volume says, and the person can apply it.
+        if !waited, choices.awaitsVolumeIDs(serial: latest.serial, units: writeAccessUnits()) { return }
+        let wanted = choices.wanted(serial: latest.serial, units: writeAccessUnits(), automatic: WriteAccess.automatic)
+        let target = current.union(wanted)
+        guard target != current else {
+            restoreSettled = true
+            return
+        }
+        // Unknown health is not good health: the driver can be ready, with disks, before its
+        // status page has been read, or after it stopped asking (the last page then stays
+        // published, out of date). Wait for it, and after a while
+        // leave the decision to the person rather than turn writing on without knowing.
+        guard Self.healthKnown(latest) else {
+            guard waited else { return }
+            holdRestore(target, message: "Saved write access is waiting: the Drobo has not reported its health. Apply Write Access on the Volumes tab turns it on anyway.",
+                        event: "The Drobo has not reported its health, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
+            return
+        }
+        if Self.isFragile(latest) {
+            holdRestore(target, message: "Saved write access is waiting: the Drobo has no redundancy right now. Apply Write Access on the Volumes tab turns it on anyway.",
+                        event: "The Drobo has no redundancy right now, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
+            return
+        }
+        restoreAttempts += 1
+        let attempt = restoreAttempts
+        // What this decision rests on, compared again once the volumes have been ejected.
+        let decidedFor = writeAccessUnits()
+        sendWritable(target, stillValid: { fresh in
+            guard Self.healthKnown(fresh), !Self.isFragile(fresh) else {
+                return "The Drobo's health changed or stopped being reported. Nothing was sent."
+            }
+            let now = DroboMonitor.luns(fresh, volumes: [])
+            guard now.map({ WriteAccessUnit(unit: $0.id, bytes: $0.bytes, uniqueID: $0.uniqueID) }) == decidedFor,
+                  Set(now.filter(\.writable).map(\.id)) == current else {
+                return "The Drobo's volumes changed. Nothing was sent."
+            }
+            return nil
+        }) { [weak self] failure in
+            guard let self else { return }
+            guard let failure else {
+                self.restoreSettled = true
+                self.message = "Write access restored from your saved choice. The volumes will reappear in a few seconds."
+                self.events.add(.info, "Write access restored",
+                                "Writing was turned back on for the volumes it was chosen for (units \(target.sorted().map(String.init).joined(separator: ", "))).")
+                return
+            }
+            if attempt < Self.restoreDelays.count {
+                self.restoreNotBefore = Date().addingTimeInterval(Self.restoreDelays[attempt])
+                self.message = "Restoring saved write access: \(failure) Trying again shortly."
+            } else {
+                self.restoreSettled = true
+                // `sendWritable` refreshes after this and would set the switches back to what
+                // the driver has, hiding "Apply Write Access…": keep them on the target.
+                self.pendingWritable = target
+                self.writableSeeded = true
+                self.message = "Saved write access was not restored: \(failure) Apply Write Access on the Volumes tab tries again; volumes that were ejected can be mounted there."
+                self.events.add(.warning, "Write access was not restored", failure)
             }
         }
     }

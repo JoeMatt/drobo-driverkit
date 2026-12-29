@@ -53,7 +53,9 @@ command gets wrong may reach the hardware. Three layers, each of which refuses o
   no longer passes is dropped, not sent late. A volume list is used for one command only.
 - Create never sends the create if the ID the Drobo hands out is one a listed volume has.
 - No retry. An unanswered command is reported as "not known whether it was carried out".
-- A new or changed unit is never writable until the person turns Allow writes on for it.
+- A new or changed unit is never writable until the app says so: when the person turns
+  Allow writes on for it or formats it, or, on a later connection, when the app sends a saved
+  choice again (`DroboHost/WriteAccess.swift`).
 
 **2. The shared layer** (`DroboMonitor.volumeBlocker`, used by the app and the command):
 

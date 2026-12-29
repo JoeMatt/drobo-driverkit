@@ -54,8 +54,8 @@ Screenshots use the app's built-in demo data (`-demo healthy`).
 | | |
 |---|---|
 | Drobo 8D over Thunderbolt 3 | Works |
-| Reading your volumes | **Works** (HFS+ volumes mount read-only) |
-| Writing | **Experimental and off by default.** You enable it per volume in the app. Implemented but not yet verified on hardware: keep a copy of anything on a volume you make writable |
+| Reading your volumes | **Works** (HFS+ volumes mount read-only until you allow writes) |
+| Writing | **Works on the 8D.** Off until you choose it: per volume on the Volumes tab, or for every volume from the welcome sheet or Settings. The app remembers the choice and turns writing back on when the Drobo reconnects. Formatting, writing and reading back are verified on an 8D, and the maintainer uses it on their own volumes. It comes with no guarantee: keep a backup of anything you cannot lose |
 | APFS volumes on the Drobo | macOS will not mount APFS from a write-protected disk; they need "Allow writes" |
 | Health, capacity, drive bays, rebuild progress | **Works**, shown in the included app |
 | Per-drive rotation speed, SSD life remaining, error count, firmware and serial; enclosure temperature and uptime | **Works** on the 8D once turned on (Advanced → Read drive and system details). The 8D does not report per-drive temperature, fan or power supply data, and no Drobo exposes full S.M.A.R.T. data |
@@ -75,8 +75,8 @@ Screenshots use the app's built-in demo data (`-demo healthy`).
 | Update checks (release or nightly channel) | Tells you when a newer version exists; installing it still means rebuilding |
 | A ready-to-run download | Check the latest release for a signed DMG |
 
-In short: today this is a way to **get your data off** a Drobo 8D using a current Mac, and to
-see what state the unit is in while you do.
+In short: this makes a Drobo 8D **usable on a current Mac**, for reading and for writing, and
+shows what state the unit is in while you use it.
 
 ## Command line
 
@@ -283,6 +283,11 @@ cp -R build/Build/Products/Release/DroboDriverKit.app /Applications/
    Extensions → Driver Extensions** and switch **DroboDriverKit** on.
 3. Back in the app it should say **Done.**
 
+The first time the app opens, a welcome sheet walks through these steps and then asks whether
+volumes should allow writing: read-only until you turn it on per volume (the default), or
+writing on every volume each time the Drobo connects. Either can be changed later, per volume
+on the Volumes tab or for all of them in Settings.
+
 That approval is the normal consent prompt for any driver. It does not lower your Mac's
 security.
 
@@ -374,7 +379,7 @@ Administrator accounts are never asked.
 | The build fails with "Personal development teams … do not support the System Extension capability" | Your Apple ID is a free account. See [Without a paid developer account](#without-a-paid-developer-account). |
 | Activate fails with an entitlement or signature error | The identifiers in step 3 do not match `project.yml`, or a capability is missing. |
 | The Driver Extensions switch turned itself off | Turn it back on, then unplug and replug the Drobo. |
-| An APFS volume on the Drobo will not mount | Expected while the driver is read-only. |
+| An APFS volume on the Drobo will not mount | Expected while the volume is read-only: macOS does not mount APFS from a write-protected disk. Turn on Allow writes for it on the Volumes tab. |
 
 To see what the driver is doing:
 

@@ -38,6 +38,9 @@ struct ContentView: View {
     @State private var confirmShutdown = false
     @State private var confirmRestart = false
     @State private var confirmWritable = false
+    @EnvironmentObject private var remote: RemoteCoordinator
+    @AppStorage(WriteAccess.cautionSeenKey) private var writeCautionSeen = false
+    @State private var showOnboarding = OnboardingSheet.isDue
     @State private var showSettings = false
     @State private var editDual = false
     @State private var editSpin = 0
@@ -112,16 +115,33 @@ struct ContentView: View {
                                confirm: { action, serial in dashboard.confirmVolume(action, typedSerial: serial) })
         }
         .confirmationDialog("Change which volumes can be written?", isPresented: $confirmWritable) {
-            Button("Eject All and Apply") { dashboard.applyWritable() }
+            Button("Eject All and Apply") {
+                if turningWritesOn { writeCautionSeen = true }
+                dashboard.applyWritable()
+            }
             Button("Cancel", role: .cancel) { dashboard.refresh() }
         } message: {
             Text(writableWarning)
         }
+        .sheet(isPresented: $showOnboarding) {
+            OnboardingSheet(driver: model, local: remote.local) { showOnboarding = false }
+        }
     }
 
+    /// True when the switches waiting to be applied allow writes somewhere they are not allowed now.
+    private var turningWritesOn: Bool {
+        !dashboard.pendingWritable.subtracting(dashboard.luns.filter(\.writable).map(\.id)).isEmpty
+    }
+
+    /// What the confirmation says. The caution about writing is shown once, the first time
+    /// writing is turned on; after that only what is about to happen.
     private var writableWarning: String {
-        var text = "Writing through this driver is new. Enable it only for volumes whose contents you have a copy of, and test with files you can afford to lose first. All Drobo volumes are ejected and reappear."
-        if dashboard.snapshot.isRebuilding || (dashboard.snapshot.statusFlags ?? 0) & 0x40 != 0 {
+        var text = "All Drobo volumes are ejected and reappear. The choice is remembered for the next time the Drobo connects."
+        guard turningWritesOn else { return text }
+        if !writeCautionSeen { text = WriteAccess.caution + "\n\n" + text }
+        if !DashboardModel.healthKnown(dashboard.snapshot) {
+            text = "The Drobo has not reported its health, so it is not known whether it is rebuilding. Waiting until it does is safer.\n\n" + text
+        } else if DashboardModel.isFragile(dashboard.snapshot) {
             text = "The Drobo has no redundancy right now. Waiting until the rebuild finishes is safer.\n\n" + text
         }
         return text
@@ -1115,7 +1135,7 @@ struct FormatVolumeSheet: View {
             Picker("Format", selection: $fileSystem) {
                 ForEach(DroboMonitor.FileSystem.allCases) { Text($0.label).tag($0) }
             }
-            Text("APFS suits current Macs and Time Machine. Choose Mac OS Extended if an older Mac has to read the volume. This turns on Allow writes for the volume, which is new in this driver: keep another copy of anything you store here.")
+            Text("APFS suits current Macs and Time Machine. Choose Mac OS Extended if an older Mac has to read the volume. This turns on Allow writes for the volume, and the app remembers that.")
                 .font(Theme.text(11.5)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()

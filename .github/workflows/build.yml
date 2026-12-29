@@ -33,6 +33,12 @@ jobs:
           xcrun clang++ -std=gnu++17 -Wall -Werror -o "$RUNNER_TEMP/volume_request_bytes" tests/volume_request_bytes.cpp
           "$RUNNER_TEMP/volume_request_bytes"
 
+      # The saved write choices: which volumes get writing back when the Drobo reconnects.
+      - name: Saved write choices
+        run: |
+          xcrun swiftc DroboHost/WriteAccess.swift tests/write_access/main.swift -o "$RUNNER_TEMP/write_access"
+          "$RUNNER_TEMP/write_access"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
