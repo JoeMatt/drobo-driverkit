@@ -15,12 +15,21 @@ struct WriteAccessUnit: Codable, Equatable {
     /// The Drobo's own ID for the volume (volume list, page 0x07); nil when it was not read.
     var uniqueID: Int?
 
+    /// Whether a saved choice (`self`) is for the volume the Drobo presents now (`current`).
     /// A unit number is reused when a volume is deleted and another made, so a choice follows
-    /// the size as well, and the Drobo's ID where both sides know it.
-    func isSameVolume(as other: WriteAccessUnit) -> Bool {
-        guard unit == other.unit, bytes == other.bytes else { return false }
-        if let mine = uniqueID, let theirs = other.uniqueID { return mine == theirs }
-        return true
+    /// the size as well, and the Drobo's ID. A choice saved with an ID applies only to a volume
+    /// whose ID has been read and is the same: a missing ID is not a match, or a new volume at
+    /// the same unit and size would inherit the old one's choice. A choice saved without an ID
+    /// (a Drobo whose volume list was never read) goes by unit and size alone.
+    func applies(to current: WriteAccessUnit) -> Bool {
+        guard unit == current.unit, bytes == current.bytes else { return false }
+        guard let saved = uniqueID else { return true }
+        return saved == current.uniqueID
+    }
+
+    /// True when this saved choice could be for `current` but its ID has not been read yet.
+    func awaitsID(of current: WriteAccessUnit) -> Bool {
+        unit == current.unit && bytes == current.bytes && uniqueID != nil && current.uniqueID == nil
     }
 }
 
@@ -39,7 +48,14 @@ struct WriteAccessChoices: Codable, Equatable {
 
     /// What was chosen for this volume, or nil when nobody has chosen.
     func choice(serial: String, for volume: WriteAccessUnit) -> Bool? {
-        drobos[Self.key(serial)]?.first { $0.volume.isSameVolume(as: volume) }?.writable
+        drobos[Self.key(serial)]?.first { $0.volume.applies(to: volume) }?.writable
+    }
+
+    /// True while a saved "allow writes" choice cannot be matched because the Drobo's ID for a
+    /// unit has not been read. The restore waits on this instead of deciding without the ID.
+    func awaitsVolumeIDs(serial: String, units: [WriteAccessUnit]) -> Bool {
+        guard let saved = drobos[Self.key(serial)] else { return false }
+        return units.contains { unit in saved.contains { $0.writable && $0.volume.awaitsID(of: unit) } }
     }
 
     /// The units that should accept writes: a saved choice wins, and a volume without one

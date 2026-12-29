@@ -404,7 +404,8 @@ final class DashboardModel: ObservableObject {
     /// macOS is still mounting), and how long each further try waits. The driver refuses the
     /// change while a disk is busy, which is usual in the first seconds.
     static let restoreDelays: [TimeInterval] = [6, 20, 45]
-    /// How long a restore waits for the Drobo's health status before it gives up.
+    /// How long a restore waits for the Drobo's health status and volume IDs before it goes
+    /// on without them: read-only for whatever it could not check.
     static let restoreHealthWait: TimeInterval = 90
     private var awaitingCommand: (count: UInt64, name: String)?
     /// The volume change waiting for the person to confirm it (shown as a sheet), and the one
@@ -1087,7 +1088,13 @@ final class DashboardModel: ObservableObject {
               awaitingVolume == nil, volumeRequest == nil, formatRequest == nil, speedTest == nil else { return }
 
         let current = Set(luns.filter(\.writable).map(\.id))
-        let wanted = WriteAccess.load().wanted(serial: latest.serial, units: writeAccessUnits(), automatic: WriteAccess.automatic)
+        let choices = WriteAccess.load()
+        let waited = restoreReadySince.map { now.timeIntervalSince($0) >= Self.restoreHealthWait } ?? true
+        // A choice saved with the Drobo's volume ID is only for that volume. Until the volume
+        // list has been read the ID is missing, so wait for it; if it never comes (the Drobo
+        // can refuse that page), such a choice is not restored, and the person can apply it.
+        if !waited, choices.awaitsVolumeIDs(serial: latest.serial, units: writeAccessUnits()) { return }
+        let wanted = choices.wanted(serial: latest.serial, units: writeAccessUnits(), automatic: WriteAccess.automatic)
         let target = current.union(wanted)
         guard target != current else {
             restoreSettled = true
@@ -1097,7 +1104,7 @@ final class DashboardModel: ObservableObject {
         // status page has been read, or after it stopped asking. Wait for it, and after a while
         // leave the decision to the person rather than turn writing on without knowing.
         guard latest.statusFlags != nil else {
-            guard let since = restoreReadySince, now.timeIntervalSince(since) >= Self.restoreHealthWait else { return }
+            guard waited else { return }
             holdRestore(target, message: "Saved write access is waiting: the Drobo has not reported its health. Apply Write Access on the Volumes tab turns it on anyway.",
                         event: "The Drobo has not reported its health, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
             return

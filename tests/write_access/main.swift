@@ -42,7 +42,16 @@ expect(choices.wanted(serial: serial, units: recreated, automatic: false).isEmpt
 let resized = [WriteAccessUnit(unit: 1, bytes: 4 * tb, uniqueID: 2)]
 expect(choices.wanted(serial: serial, units: resized, automatic: false).isEmpty, "same unit, different size: not the same volume")
 let unread = [WriteAccessUnit(unit: 1, bytes: 16 * tb, uniqueID: nil)]
-expect(choices.wanted(serial: serial, units: unread, automatic: false) == [1], "ID not read yet: unit and size are enough")
+expect(choices.wanted(serial: serial, units: unread, automatic: false).isEmpty, "saved with an ID, ID not read now: not a match")
+expect(choices.awaitsVolumeIDs(serial: serial, units: unread), "saved with an ID, ID not read now: the restore waits")
+expect(!choices.awaitsVolumeIDs(serial: serial, units: units), "IDs read: nothing to wait for")
+expect(!choices.awaitsVolumeIDs(serial: serial, units: [WriteAccessUnit(unit: 0, bytes: 16 * tb, uniqueID: nil)]), "a saved read-only choice is not waited for")
+expect(!choices.awaitsVolumeIDs(serial: serial, units: [WriteAccessUnit(unit: 1, bytes: 4 * tb, uniqueID: nil)]), "a different size is not waited for")
+var older = WriteAccessChoices()
+older.record(serial: serial, units: unread, writable: [1])
+expect(older.wanted(serial: serial, units: unread, automatic: false) == [1], "saved without an ID: unit and size are enough")
+expect(older.wanted(serial: serial, units: [units[1]], automatic: false) == [1], "saved without an ID, ID read now: still the same volume")
+expect(!older.awaitsVolumeIDs(serial: serial, units: unread), "saved without an ID: nothing to wait for")
 
 // Recording one unit leaves the others alone.
 choices.record(serial: serial, units: [units[2]], writable: [2])

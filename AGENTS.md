@@ -68,7 +68,8 @@ owner pressing Activate. So:
    choice again when the Drobo reconnects (`DroboHost/WriteAccess.swift`,
    `DashboardModel.restoreWriteAccess`). Nothing may become writable for someone who never
    chose, and a restore only ever adds units and waits while the Drobo has no redundancy or has not
-   reported its health.
+   reported its health. A choice saved with the Drobo's volume ID applies only to a volume whose
+   ID has been read and matches.
 2. Every MMIO write and every new command sent to the device must be listed in the header
    comment of `DroboSCSIController.cpp`.
 3. Never complete a SCSI task from a response whose slot index and transaction ID do not both
