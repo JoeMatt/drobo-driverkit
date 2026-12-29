@@ -51,18 +51,29 @@ struct WriteAccessChoices: Codable, Equatable {
         drobos[Self.key(serial)]?.first { $0.volume.applies(to: volume) }?.writable
     }
 
-    /// True while a saved "allow writes" choice cannot be matched because the Drobo's ID for a
-    /// unit has not been read. The restore waits on this instead of deciding without the ID.
+    /// True when a saved choice for this unit and size cannot be matched yet because the
+    /// Drobo's ID for the volume has not been read. Whatever was chosen, it is not known whether
+    /// it is for this volume.
+    func isUnresolved(serial: String, _ volume: WriteAccessUnit) -> Bool {
+        drobos[Self.key(serial)]?.contains { $0.volume.awaitsID(of: volume) } ?? false
+    }
+
+    /// True while any saved choice, read-only or writable, is unresolved. The restore waits on
+    /// this instead of deciding without the ID.
     func awaitsVolumeIDs(serial: String, units: [WriteAccessUnit]) -> Bool {
-        guard let saved = drobos[Self.key(serial)] else { return false }
-        return units.contains { unit in saved.contains { $0.writable && $0.volume.awaitsID(of: unit) } }
+        units.contains { isUnresolved(serial: serial, $0) }
     }
 
     /// The units that should accept writes: a saved choice wins, and a volume without one
-    /// follows `automatic` (the "every volume" setting).
+    /// follows `automatic` (the "every volume" setting). A volume whose saved choice is
+    /// unresolved is not one without a choice: it stays read-only, since the choice may be a
+    /// read-only one that `automatic` must not override.
     func wanted(serial: String, units: [WriteAccessUnit], automatic: Bool) -> Set<Int> {
         guard !Self.key(serial).isEmpty else { return [] }
-        return Set(units.filter { choice(serial: serial, for: $0) ?? automatic }.map(\.unit))
+        return Set(units.filter { unit in
+            if let chosen = choice(serial: serial, for: unit) { return chosen }
+            return automatic && !isUnresolved(serial: serial, unit)
+        }.map(\.unit))
     }
 
     /// Stores a choice for each of `units`, replacing whatever was saved for those unit numbers.

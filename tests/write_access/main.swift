@@ -45,7 +45,11 @@ let unread = [WriteAccessUnit(unit: 1, bytes: 16 * tb, uniqueID: nil)]
 expect(choices.wanted(serial: serial, units: unread, automatic: false).isEmpty, "saved with an ID, ID not read now: not a match")
 expect(choices.awaitsVolumeIDs(serial: serial, units: unread), "saved with an ID, ID not read now: the restore waits")
 expect(!choices.awaitsVolumeIDs(serial: serial, units: units), "IDs read: nothing to wait for")
-expect(!choices.awaitsVolumeIDs(serial: serial, units: [WriteAccessUnit(unit: 0, bytes: 16 * tb, uniqueID: nil)]), "a saved read-only choice is not waited for")
+let readOnlyUnread = [WriteAccessUnit(unit: 0, bytes: 16 * tb, uniqueID: nil)]
+expect(choices.awaitsVolumeIDs(serial: serial, units: readOnlyUnread), "a saved read-only choice with an ID is waited for too")
+expect(choices.wanted(serial: serial, units: readOnlyUnread, automatic: true).isEmpty, "saved read-only, ID not read now: automatic does not override it")
+expect(choices.wanted(serial: serial, units: unread, automatic: true).isEmpty, "saved writable, ID not read now: automatic does not stand in for it")
+expect(choices.wanted(serial: serial, units: [WriteAccessUnit(unit: 5, bytes: 2 * tb, uniqueID: nil)], automatic: true) == [5], "a unit with no saved choice at all still follows automatic")
 expect(!choices.awaitsVolumeIDs(serial: serial, units: [WriteAccessUnit(unit: 1, bytes: 4 * tb, uniqueID: nil)]), "a different size is not waited for")
 var older = WriteAccessChoices()
 older.record(serial: serial, units: unread, writable: [1])

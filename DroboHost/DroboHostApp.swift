@@ -416,7 +416,14 @@ final class DashboardModel: ObservableObject {
 
     /// The app setting behind "Read drive details". The driver forgets it when it restarts.
     static let extendedKey = "readDriveDetails"
-    /// True while the Drobo is rebuilding or has no redundancy.
+    /// True when the Drobo's status is known and current: the page has been read and the
+    /// driver is still polling it (it stops after a timeout and leaves the last page published).
+    static func healthKnown(_ snapshot: DroboSnapshot) -> Bool {
+        snapshot.healthAvailable && snapshot.statusFlags != nil
+    }
+
+    /// True while the Drobo is rebuilding or has no redundancy. Reads a missing status as
+    /// healthy, so anything automatic checks `healthKnown` first.
     static func isFragile(_ snapshot: DroboSnapshot) -> Bool {
         snapshot.isRebuilding || (snapshot.statusFlags ?? 0) & 0x40 != 0
     }
@@ -995,12 +1002,16 @@ final class DashboardModel: ObservableObject {
         let units = pendingWritable
         // The person has decided; a restore still waiting for this connection must not undo it.
         restoreSettled = true
+        // The choice is for the volumes as they are now: saved under this Drobo and these
+        // volumes, whatever is connected by the time the driver answers.
+        let serial = snapshot.serial
+        let chosenFor = writeAccessUnits()
         sendWritable(units) { [weak self] failure in
             guard let self else { return }
             if let failure {
                 self.message = failure
             } else {
-                self.rememberWritable(units: self.luns.map(\.id), writable: units)
+                self.rememberWritable(serial: serial, units: chosenFor, writable: units)
                 self.message = units.isEmpty ? "All volumes are read-only again."
                                              : "Writing enabled and remembered. The volumes will reappear in a few seconds."
             }
@@ -1009,10 +1020,16 @@ final class DashboardModel: ObservableObject {
 
     /// The eject and the driver command behind `applyWritable` and `restoreWriteAccess`.
     /// `done` gets nil when the driver took the change, else what went wrong.
-    private func sendWritable(_ units: Set<Int>, done: @escaping (String?) -> Void) {
+    ///
+    /// The eject takes time, so what was decided is checked again at the moment of sending:
+    /// always that the same Drobo is still connected, and `stillValid` for anything else the
+    /// caller relied on. A change that no longer passes is dropped, not sent late.
+    private func sendWritable(_ units: Set<Int>, stillValid: ((DroboSnapshot) -> String?)? = nil,
+                              done: @escaping (String?) -> Void) {
         busy = true
         message = "Ejecting…"
         let mask = units.reduce(UInt32(0)) { $0 | (1 << UInt32($1)) }
+        let serial = snapshot.serial
         DroboMonitor.ejectAll { [weak self] failures in
             guard let self else { return }
             guard failures.isEmpty else {
@@ -1022,7 +1039,15 @@ final class DashboardModel: ObservableObject {
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                let failure = DroboMonitor.send(.setWritable, argument: mask)
+                let fresh = DroboMonitor.snapshot()
+                var failure: String?
+                if !fresh.ready || fresh.serial != serial {
+                    failure = "The Drobo disconnected or changed while its volumes were being ejected. Nothing was sent."
+                } else if let reason = stillValid?(fresh) {
+                    failure = reason
+                } else {
+                    failure = DroboMonitor.send(.setWritable, argument: mask)
+                }
                 self.writableSeeded = false
                 self.busy = false
                 done(failure)
@@ -1038,9 +1063,13 @@ final class DashboardModel: ObservableObject {
 
     /// Saves the choice for the given units of the connected Drobo.
     private func rememberWritable(units: [Int], writable: Set<Int>) {
+        rememberWritable(serial: snapshot.serial, units: writeAccessUnits(units), writable: writable)
+    }
+
+    private func rememberWritable(serial: String, units: [WriteAccessUnit], writable: Set<Int>) {
         guard Demo.scenario == nil, mirrorOf == nil else { return }
         var choices = WriteAccess.load()
-        choices.record(serial: snapshot.serial, units: writeAccessUnits(units), writable: writable)
+        choices.record(serial: serial, units: units, writable: writable)
         WriteAccess.save(choices)
     }
 
@@ -1092,7 +1121,8 @@ final class DashboardModel: ObservableObject {
         let waited = restoreReadySince.map { now.timeIntervalSince($0) >= Self.restoreHealthWait } ?? true
         // A choice saved with the Drobo's volume ID is only for that volume. Until the volume
         // list has been read the ID is missing, so wait for it; if it never comes (the Drobo
-        // can refuse that page), such a choice is not restored, and the person can apply it.
+        // can refuse that page), such a volume stays read-only whatever the setting for every
+        // volume says, and the person can apply it.
         if !waited, choices.awaitsVolumeIDs(serial: latest.serial, units: writeAccessUnits()) { return }
         let wanted = choices.wanted(serial: latest.serial, units: writeAccessUnits(), automatic: WriteAccess.automatic)
         let target = current.union(wanted)
@@ -1101,9 +1131,10 @@ final class DashboardModel: ObservableObject {
             return
         }
         // Unknown health is not good health: the driver can be ready, with disks, before its
-        // status page has been read, or after it stopped asking. Wait for it, and after a while
+        // status page has been read, or after it stopped asking (the last page then stays
+        // published, out of date). Wait for it, and after a while
         // leave the decision to the person rather than turn writing on without knowing.
-        guard latest.statusFlags != nil else {
+        guard Self.healthKnown(latest) else {
             guard waited else { return }
             holdRestore(target, message: "Saved write access is waiting: the Drobo has not reported its health. Apply Write Access on the Volumes tab turns it on anyway.",
                         event: "The Drobo has not reported its health, so its volumes were left read-only. Apply Write Access on the Volumes tab turns writing on anyway.")
@@ -1116,7 +1147,19 @@ final class DashboardModel: ObservableObject {
         }
         restoreAttempts += 1
         let attempt = restoreAttempts
-        sendWritable(target) { [weak self] failure in
+        // What this decision rests on, compared again once the volumes have been ejected.
+        let decidedFor = writeAccessUnits()
+        sendWritable(target, stillValid: { fresh in
+            guard Self.healthKnown(fresh), !Self.isFragile(fresh) else {
+                return "The Drobo's health changed or stopped being reported. Nothing was sent."
+            }
+            let now = DroboMonitor.luns(fresh, volumes: [])
+            guard now.map({ WriteAccessUnit(unit: $0.id, bytes: $0.bytes, uniqueID: $0.uniqueID) }) == decidedFor,
+                  Set(now.filter(\.writable).map(\.id)) == current else {
+                return "The Drobo's volumes changed. Nothing was sent."
+            }
+            return nil
+        }) { [weak self] failure in
             guard let self else { return }
             guard let failure else {
                 self.restoreSettled = true

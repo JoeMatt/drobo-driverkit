@@ -139,7 +139,9 @@ struct ContentView: View {
         var text = "All Drobo volumes are ejected and reappear. The choice is remembered for the next time the Drobo connects."
         guard turningWritesOn else { return text }
         if !writeCautionSeen { text = WriteAccess.caution + "\n\n" + text }
-        if DashboardModel.isFragile(dashboard.snapshot) {
+        if !DashboardModel.healthKnown(dashboard.snapshot) {
+            text = "The Drobo has not reported its health, so it is not known whether it is rebuilding. Waiting until it does is safer.\n\n" + text
+        } else if DashboardModel.isFragile(dashboard.snapshot) {
             text = "The Drobo has no redundancy right now. Waiting until the rebuild finishes is safer.\n\n" + text
         }
         return text
