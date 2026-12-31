@@ -180,6 +180,11 @@ final class EventLog: ObservableObject {
         if latest.errors > previous.errors {
             add(.warning, "The driver reported \(latest.errors - previous.errors) I/O error(s)", "Total since it started: \(latest.errors).")
         }
+        // The driver gave up on the Drobo. Its own log is not kept by macOS, so this entry is
+        // the lasting record of why.
+        if !(latest.failStage ?? "").isEmpty, (previous.failStage ?? "").isEmpty {
+            add(.critical, "The driver stopped using the Drobo", DroboSnapshot.failureText(latest))
+        }
 
         let before = Set(previousLUNs.flatMap(\.volumeNames))
         let after = Set(latestLUNs.flatMap(\.volumeNames))

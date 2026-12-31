@@ -47,6 +47,11 @@
 //      again at the moment the destructive request goes out.
 //    - after a volume was created or deleted, reads the LUN table in BAR1 again and, if it
 //      changed, announces the SCSI target again. No new MMIO writes.
+//    - when it gives up on a Drobo that is still attached (a request or flush unanswered for
+//      kDroboTaskTimeoutMS, or the system aborting a task the Drobo holds), clears Bus Master
+//      Enable in the PCI command register (v0.35.0, Quarantine). A PCI configuration write,
+//      not a Drobo command; bring-up sets the bit again at the next driver start. Not yet
+//      run on hardware.
 //  What it never does:
 //    - send a write of any kind. WRITE/UNMAP/FORMAT etc. are rejected in the driver with
 //      DATA PROTECT, and MODE SENSE reports the medium as write-protected;
@@ -165,7 +170,7 @@ static const uint32_t kHealthDataOffset = 0x3000;   // data area (4 KiB) inside 
 
 static const uint32_t kDroboSlotCount   = 32;       // concurrent requests (device allows 64)
 static const uint32_t kDroboSlotSize    = 0x100;    // request memory per slot (0x90 used)
-static const uint32_t kDroboTaskTimeoutMS = 30000;
+// kDroboTaskTimeoutMS, kDroboBackoffMS and DroboStallActionFor are in DroboProtocol.h.
 
 struct DroboSlot
 {
@@ -266,6 +271,16 @@ struct DroboSCSIController_IVars
     uint32_t                   statPeakInflight;
     uint32_t                   statPeakBurst;
     uint64_t                   statDoorbellBusy;
+    uint64_t                   statBackoffs;        // Pump rounds held back by kDroboBackoffMS
+    uint32_t                   ioTimeoutMS;         // the family's own timeout on the last READ/WRITE
+    // Why the controller was given up on. Set once, by the first failure; "stopped" never
+    // overwrites it, so it can still be read after the Drobo is switched off.
+    char                       failStage[32];
+    uint32_t                   failAgeMS;           // age of the oldest request on the device
+    uint32_t                   failInflight;        // requests on the device, failed with it
+    uint32_t                   failWrites;          // of those, writes (their data may be lost)
+    uint8_t                    failOpcode;          // SCSI opcode of the last task before it
+    bool                       quarantined;         // bus mastering switched off (see Quarantine)
     // Request latency (submit to completion) by transfer size: <=4K, <=64K, <=256K, larger.
     uint64_t                   latencyCount[4];
     uint64_t                   latencyTicks[4];
@@ -652,6 +667,15 @@ PublishStatus(IOService * service, DroboSCSIController_IVars * iv)
     DictSetNumber(status, "PeakInflight", iv->statPeakInflight);
     DictSetNumber(status, "PeakBurst", iv->statPeakBurst);
     DictSetNumber(status, "DoorbellBusy", iv->statDoorbellBusy);
+    DictSetNumber(status, "Backoffs", iv->statBackoffs);
+    DictSetNumber(status, "IOTimeoutMS", iv->ioTimeoutMS);
+    DictSetNumber(status, "TaskTimeoutMS", kDroboTaskTimeoutMS);
+    DictSetString(status, "FailStage", iv->failStage);
+    DictSetNumber(status, "FailAgeMS", iv->failAgeMS);
+    DictSetNumber(status, "FailInflight", iv->failInflight);
+    DictSetNumber(status, "FailWrites", iv->failWrites);
+    DictSetNumber(status, "FailOpcode", iv->failOpcode);
+    status->setObject("Quarantined", iv->quarantined ? kOSBooleanTrue : kOSBooleanFalse);
     static const char * const kLatencyKeys[4][3] = {
         { "Latency4KCount",   "Latency4KAvgUS",   "Latency4KMaxUS"   },
         { "Latency64KCount",  "Latency64KAvgUS",  "Latency64KMaxUS"  },
@@ -1367,6 +1391,14 @@ IMPL(DroboSCSIController, Stop)
         IOSleep(100);
     }
     if (__sync_bool_compare_and_swap(&completed, 0, 1)) {
+        // The cancel handlers have not all run, so blocks are still queued (usually behind an
+        // I/O-queue block stuck in a kernel call while the device goes away). They use this
+        // object, its ivars and the dispatch sources. Finishing Stop lets the object be freed,
+        // and 0.34.7 then crashed in the interrupt source's cancel block every time the Drobo
+        // detached (five reports on 2026-12-31), which can leave the disk half detached in the
+        // kernel. Keep the object alive for the rest of the process's short life instead: this
+        // reference is never released, on purpose.
+        retain();
         Stop(provider, SUPERDISPATCH);
         provider->release();
     }
@@ -2258,13 +2290,68 @@ DroboSCSIController::CompleteSlot(uint32_t index, uint32_t taskStatus, uint32_t 
     iv->statCompleted++;
 }
 
+// Stops the Drobo reading or writing this Mac's memory: clears Bus Master Enable in its PCI
+// command register. Used when the driver gives up on a device that is still there and may still
+// hold requests. Those requests point at data buffers that go back to the system as their tasks
+// are failed; a late answer from the Drobo must not land in memory that now belongs to
+// something else, and a late write must not be fed from it. Final: nothing turns it back on
+// short of a new driver start, and with it off the Drobo's interrupt cannot reach us either.
+void
+DroboSCSIController::Quarantine()
+{
+    DroboSCSIController_IVars * iv = ivars;
+    if (iv->quarantined || iv->pciDevice == nullptr || !iv->pciOpen) {
+        return;
+    }
+    uint16_t command = 0;
+    iv->pciDevice->ConfigurationRead16(kCfgCommand, &command);
+    if (command != 0xFFFF) {
+        iv->pciDevice->ConfigurationWrite16(kCfgCommand, command & (uint16_t) ~0x4);
+    }
+    iv->quarantined = true;
+}
+
+// Age of the oldest request the Drobo is holding, 0 when it holds none.
+uint64_t
+DroboSCSIController::OldestRequestAgeMS()
+{
+    DroboSCSIController_IVars * iv = ivars;
+    const uint64_t now = mach_absolute_time();
+    uint64_t oldest = 0;
+    for (uint32_t i = 0; i < kDroboSlotCount; i++) {
+        if (iv->slots[i].inUse && iv->slots[i].submitted && now - iv->slots[i].submitTime > oldest) {
+            oldest = now - iv->slots[i].submitTime;
+        }
+    }
+    return iv->ticksPerMillisecond != 0 ? oldest / iv->ticksPerMillisecond : 0;
+}
+
 void
 DroboSCSIController::FailAllSlots(const char * stage)
 {
     DroboSCSIController_IVars * iv = ivars;
+    const bool stopped = strcmp(stage, "stopped") == 0;
+    if (!iv->dead && !stopped && iv->failStage[0] == 0) {
+        // Remember the first failure: the stage is overwritten by "stopped" when the Drobo is
+        // switched off, and that is usually the next thing a person does.
+        for (uint32_t i = 0; i < kDroboSlotCount; i++) {
+            if (iv->slots[i].inUse && iv->slots[i].submitted) {
+                iv->failInflight++;
+                if (iv->slots[i].isWrite) { iv->failWrites++; }
+            }
+        }
+        strlcpy(iv->failStage, stage, sizeof(iv->failStage));
+        iv->failAgeMS  = (uint32_t) OldestRequestAgeMS();
+        iv->failOpcode = iv->lastOpcode;
+    }
     iv->dead = true;
     iv->pendingCount = 0;
     SetStage(iv, stage);
+    // The tasks are about to be handed back, and with them their data buffers, while the Drobo
+    // may still hold the requests. Take its access to memory away first.
+    if (!stopped && strcmp(stage, "device-removed") != 0) {
+        Quarantine();
+    }
     for (uint32_t i = 0; i < kDroboSlotCount; i++) {
         if (iv->slots[i].inUse) {
             iv->statErrors++;
@@ -2377,6 +2464,14 @@ void
 DroboSCSIController::Pump()
 {
     DroboSCSIController_IVars * iv = ivars;
+
+    // Do not feed a Drobo that has fallen behind (see kDroboBackoffMS). The timer calls back.
+    if (iv->ready && !iv->dead && iv->pendingCount != 0 && iv->inflight != 0 &&
+        DroboStallActionFor(OldestRequestAgeMS(), iv->inflight) != kDroboStallCarryOn) {
+        iv->statBackoffs++;
+        ArmTimer();         // giving up, when it comes to that, is the timer's job
+        return;
+    }
 
     while (iv->ready && !iv->dead && !iv->asleep && iv->pendingCount != 0 && iv->inflight < iv->maxInflight) {
         // The Drobo must have consumed the previous burst (In[0] cause bit clear).
@@ -2491,6 +2586,8 @@ DroboSCSIController::QueueIO(const SCSIUserParallelTask * task, OSAction * compl
         response->fCompletionStatus = kSCSITaskStatus_TASK_SET_FULL;    // the family retries
         return true;
     }
+
+    iv->ioTimeoutMS = task->fTimeoutInMilliSec;
 
     DroboSlot * slot = &iv->slots[index];
     slot->inUse      = true;
@@ -3293,20 +3390,18 @@ IMPL(DroboSCSIController, HandleTimer)
     // Anything the device has held for too long means the link is gone or we are out of step.
     const uint64_t now = mach_absolute_time();
     const uint64_t limit = (uint64_t) kDroboTaskTimeoutMS * iv->ticksPerMillisecond;
-    for (uint32_t i = 0; i < kDroboSlotCount && !iv->dead; i++) {
-        if (iv->slots[i].inUse && iv->slots[i].submitted && now - iv->slots[i].submitTime > limit) {
-            DLog("request timeout: slot %u tid %u", i, iv->slots[i].transactionID);
-            FailAllSlots("response-timeout");
-        }
+    if (!iv->dead && DroboStallActionFor(OldestRequestAgeMS(), iv->inflight) == kDroboStallGiveUp) {
+        DLog("request timeout");
+        FailAllSlots("response-timeout");
     }
-    // A flush the Drobo never confirmed: fail the waiting tasks and stop forwarding flushes.
-    if (iv->sysInflight && now - iv->sysSubmitTime > limit) {
-        iv->sysInflight = false;
-        iv->sysAvailable = false;
+    // A flush the Drobo never confirmed. Earlier versions failed the waiting tasks and then
+    // answered every later SYNCHRONIZE CACHE with success, without asking the Drobo. A flush
+    // that was not confirmed must never read as done, so this ends the same way as a request
+    // that timed out.
+    if (!iv->dead && iv->sysInflight && now - iv->sysSubmitTime > limit) {
         iv->statErrors++;
-        CompleteFlushWaiters(iv->flushInflight, &iv->flushInflightCount, false);
-        CompleteFlushWaiters(iv->flushPending, &iv->flushPendingCount, false);
-        PublishStatus(this, iv);
+        DLog("flush timeout");
+        FailAllSlots("flush-timeout");
     }
     Pump();
     if ((iv->statTimerFires & 0x3FF) == 0) {
@@ -3400,7 +3495,12 @@ DroboSCSIController::HandleTask(const SCSIUserParallelTask * task, OSAction * co
         case 0x35:                                          // SYNCHRONIZE CACHE 10
         case 0x91:                                          // SYNCHRONIZE CACHE 16
             // Nothing to flush unless something is writable; otherwise ask the Drobo.
-            if (iv->writableMask == 0 || !iv->sysAvailable || iv->dead) {
+            if (iv->writableMask == 0 || !iv->sysAvailable) {
+                return true;
+            }
+            // A dead controller cannot confirm anything: say so, never "done".
+            if (iv->dead) {
+                response->fServiceResponse = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
                 return true;
             }
             return QueueFlush(task, completion, response);
@@ -3550,12 +3650,42 @@ IMPL(DroboSCSIController, UserProcessBundledParallelTasks)
 {
 }
 
-// MARK: Task management (the original driver also treats these as no-ops)
+// MARK: Task management
+//
+// The family calls these when it gives up on a task (its own timeout) or resets the unit. The
+// original driver treats them as no-ops and so did this one, answering "done" while the Drobo
+// still held the request and its data buffer. The Drobo has no way to take a request back, so
+// "done" is only true once it can no longer touch that buffer: if anything is outstanding,
+// give up on the device (FailAllSlots, which quarantines it). With nothing outstanding there
+// is nothing to abort and the answer is honestly "done".
+
+void
+DroboSCSIController::TaskManagement(const char * what)
+{
+    ivars->statTaskManagement++;
+    if (ivars->probeQueue == nullptr || ivars->stopping) {
+        return;
+    }
+    ivars->probeQueue->DispatchAsync(^{
+        DroboSCSIController_IVars * iv = ivars;
+        if (iv->dead || iv->stopping) {
+            return;
+        }
+        bool outstanding = iv->flushInflightCount != 0 || iv->flushPendingCount != 0;
+        for (uint32_t i = 0; i < kDroboSlotCount && !outstanding; i++) {
+            outstanding = iv->slots[i].inUse;
+        }
+        if (outstanding) {
+            DLog("task management (%{public}s) with requests outstanding", what);
+            FailAllSlots(what);
+        }
+    });
+}
 
 kern_return_t
 IMPL(DroboSCSIController, UserAbortTaskRequest)
 {
-    ivars->statTaskManagement++;
+    TaskManagement("abort-task");
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }
@@ -3563,7 +3693,7 @@ IMPL(DroboSCSIController, UserAbortTaskRequest)
 kern_return_t
 IMPL(DroboSCSIController, UserAbortTaskSetRequest)
 {
-    ivars->statTaskManagement++;
+    TaskManagement("abort-task-set");
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }
@@ -3571,7 +3701,7 @@ IMPL(DroboSCSIController, UserAbortTaskSetRequest)
 kern_return_t
 IMPL(DroboSCSIController, UserClearACARequest)
 {
-    ivars->statTaskManagement++;
+    ivars->statTaskManagement++;        // no task is taken back: nothing to do
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }
@@ -3579,7 +3709,7 @@ IMPL(DroboSCSIController, UserClearACARequest)
 kern_return_t
 IMPL(DroboSCSIController, UserClearTaskSetRequest)
 {
-    ivars->statTaskManagement++;
+    TaskManagement("clear-task-set");
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }
@@ -3587,7 +3717,7 @@ IMPL(DroboSCSIController, UserClearTaskSetRequest)
 kern_return_t
 IMPL(DroboSCSIController, UserLogicalUnitResetRequest)
 {
-    ivars->statTaskManagement++;
+    TaskManagement("unit-reset");
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }
@@ -3595,7 +3725,7 @@ IMPL(DroboSCSIController, UserLogicalUnitResetRequest)
 kern_return_t
 IMPL(DroboSCSIController, UserTargetResetRequest)
 {
-    ivars->statTaskManagement++;
+    TaskManagement("target-reset");
     *response = kSCSIServiceResponse_TASK_COMPLETE;
     return kIOReturnSuccess;
 }

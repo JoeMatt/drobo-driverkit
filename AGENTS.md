@@ -81,8 +81,12 @@ owner pressing Activate. So:
    loosened or routed around. Firmware update, resize and per-drive commands are still out.
 5. Read the device's self-describing interrupt tables and compare against the constants before
    using a doorbell, as bring-up does now. If they differ, disable the feature, do not adapt.
-6. Keep failure modes safe: on a timeout, disable the feature (as health polling and flush
-   forwarding do) or mark the controller dead. Never retry writes blindly.
+6. Keep failure modes safe: on a timeout, disable the feature (as health polling does) or mark
+   the controller dead. Never retry writes blindly, and never answer a write or a flush with
+   success unless the Drobo confirmed it. Giving up on a device that is still attached goes
+   through `FailAllSlots`, which switches off its bus mastering before any task (and its data
+   buffer) is handed back: the Drobo cannot take a request back, so a task it still holds must
+   not be completed while it can still reach that buffer.
 
 ## DriverKit rules learned the hard way
 

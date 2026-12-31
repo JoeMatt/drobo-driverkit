@@ -40,7 +40,9 @@ Every externally visible function of the kext, from its symbol table.
 | Surprise removal | `0xFFFFFFFF` checks, `phaseOneRemoval`… | `FailAllSlots`, `Stop` | partial (unplug works; not stress-tested) |
 | Shutdown / restart notification | `systemWillShutdown` | not implemented | no |
 | Task management (abort, resets) | empty stubs | stubs | same as kext |
-| Request timeout | `HandleTimeout` | 30 s, then controller marked dead | unverified |
+| Request timeout | `HandleTimeout` | 120 s (was 30 s until v0.35.0), then controller marked dead, bus mastering switched off, and the reason kept in `FailStage` | 30 s limit seen to fire on hardware under parallel small writes (2026-12-31); the v0.35.0 behaviour is unverified |
+| Back-off | none | no new requests while the oldest one on the Drobo is older than 5 s (v0.35.0) | unverified |
+| Abort and reset requests from macOS | no-ops | give up on the device if anything is outstanding (v0.35.0); no-ops before | unverified |
 | Trace facility | `com_drobo_IOTrace` | registry properties instead | n/a |
 
 ## Against Drobo Dashboard
