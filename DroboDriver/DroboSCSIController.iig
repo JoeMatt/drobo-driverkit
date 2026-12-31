@@ -92,6 +92,9 @@ protected:
     void CompleteSlot(uint32_t index, uint32_t taskStatus, uint32_t serviceResponse, uint64_t bytes,
                       uint8_t senseKey, uint8_t asc) LOCALONLY;
     void FailAllSlots(const char * stage) LOCALONLY;
+    void Quarantine() LOCALONLY;
+    uint64_t OldestRequestAgeMS() LOCALONLY;
+    void TaskManagement(const char * what) LOCALONLY;
     void ArmTimer() LOCALONLY;
     bool QueueFlush(const SCSIUserParallelTask * task, OSAction * completion, SCSIUserParallelResponse * response) LOCALONLY;
     void FlushSend() LOCALONLY;

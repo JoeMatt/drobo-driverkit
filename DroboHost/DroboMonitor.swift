@@ -265,6 +265,13 @@ struct DroboSnapshot: Codable {
     var reads: UInt64 = 0
     var readBytes: UInt64 = 0
     var errors: UInt64 = 0
+    /// Why the driver gave up on the Drobo ("response-timeout", "abort-task", …), or "".
+    /// Driver 0.35.0 and later; kept after the stage changes to "stopped". Optional, because
+    /// a snapshot also arrives from another Mac whose app may be older and not send them.
+    var failStage: String?
+    var failAgeMS: Int?
+    var failInflight: Int?
+    var failWrites: Int?
     var rejectedWrites: UInt64 = 0
     var inflight = 0
     var writes: UInt64 = 0
@@ -419,6 +426,10 @@ enum DroboMonitor {
             snapshot.reads = unsigned(status["Reads"])
             snapshot.readBytes = (status["ReadBytes"] as? NSNumber)?.uint64Value ?? 0
             snapshot.errors = unsigned(status["Errors"])
+            snapshot.failStage = status["FailStage"] as? String ?? ""
+            snapshot.failAgeMS = number(status["FailAgeMS"])
+            snapshot.failInflight = number(status["FailInflight"])
+            snapshot.failWrites = number(status["FailWrites"])
             snapshot.rejectedWrites = unsigned(status["RejectedWrites"])
             snapshot.inflight = number(status["Inflight"])
             snapshot.writes = unsigned(status["Writes"])
@@ -1375,5 +1386,25 @@ enum DroboMonitor {
         guard offset + length <= bytes.count else { return "" }
         let slice = bytes[offset..<(offset + length)].prefix { $0 != 0 }
         return String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+    }
+}
+
+extension DroboSnapshot {
+    /// What a driver failure means, in words, with the numbers the driver recorded.
+    static func failureText(_ s: DroboSnapshot) -> String {
+        let why: String
+        let stage = s.failStage ?? "", seconds = (s.failAgeMS ?? 0) / 1000
+        let inflight = s.failInflight ?? 0, writes = s.failWrites ?? 0
+        switch stage {
+        case "response-timeout": why = "The Drobo did not answer a request for \(seconds) seconds."
+        case "flush-timeout": why = "The Drobo did not confirm that it had saved its cache."
+        case "device-removed": why = "The Drobo went away while requests were waiting."
+        case "abort-task", "abort-task-set", "clear-task-set", "unit-reset", "target-reset":
+            why = "macOS gave up on a request the Drobo still held (\(stage), after \(seconds) seconds)."
+        default: why = "Reason: \(stage)."
+        }
+        let lost = inflight == 0 ? "No requests were waiting."
+            : "\(inflight) request(s) failed, \(writes) of them writes: files being copied at that moment may be incomplete."
+        return "\(why) \(lost) Every read and write fails until the Drobo is restarted."
     }
 }

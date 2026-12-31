@@ -1641,6 +1641,39 @@ choice and the command is `drobo reset --volume-size 16TB`; both refuse a size e
 current one (which the firmware would ignore) and send a plain reset instead when the size is
 left alone. `CommandFormat` is 7. `tests/volume_request_bytes.cpp` checks the bytes.
 
+### 11.28 A stall under parallel small writes, and what the driver did with it (driver v0.34.7, 2026-12-31)
+
+Observed on the 8D with driver 0.34.7 (build 48), several Finder copy jobs of many small files
+running at once onto a writable volume:
+
+- The driver's latency counters showed completed requests that had waited 29.3 s (≤64 KiB),
+  29.7 s (≤256 KiB) and 29.8 s (larger), with up to 32 requests on the device. The Drobo answered
+  them correctly in the end: it pauses, it does not lose them.
+- Three times the app recorded a batch of I/O errors arriving at once (18, 2 and 30). The
+  driver's limit was 30 s; past it, `FailAllSlots("response-timeout")` failed every request and
+  set `dead`, which nothing clears. Reads and writes then failed until the Drobo was restarted.
+  The stage itself was not captured: `Stop` overwrote it with "stopped" and macOS does not keep
+  the dext's log. That the 30 s limit fired is inferred from the counters and the code.
+- `TaskManagementCalls` stayed 0, so macOS's own task timeout did not fire before 30 s.
+- The dext crashed in `Stop` on each of the five detaches that night, always in the block
+  queued by `IOInterruptDispatchSource::Cancel`, about five seconds after the detach: the
+  watchdog had finished `Stop` while cancel blocks were still queued, the object was freed, and
+  a queued block then ran. After the last one, macOS kept the volume's disk objects half
+  detached (inactive, busy, still open) and the Thunderbolt bridge could not enumerate the
+  Drobo again without a restart of the Mac.
+- `Flushes` was 0 across 434,052 writes with flush forwarding available: macOS sent no
+  SYNCHRONIZE CACHE in that session. Not understood; see section 12.
+
+What v0.35.0 changes, none of it yet run on hardware: the limit is 120 s; nothing new is sent
+while the oldest request on the Drobo is older than 5 s; giving up on a Drobo that is still
+attached clears Bus Master Enable first, because the tasks' data buffers go back to the system
+while the Drobo may still hold the requests; a flush that times out, and an abort or reset
+from macOS with requests outstanding, end the same way instead of being answered with success;
+the first failure is kept in `FailStage`, `FailAgeMS`, `FailInflight`, `FailWrites`; and the
+watchdog path of `Stop` keeps the object alive instead of letting it be freed under queued
+blocks. `IOTimeoutMS` now publishes the timeout macOS puts on a READ or WRITE, which was not
+known when the limit was chosen.
+
 ## 12. Open questions that need the hardware
 
 0. ~~What puts the 8D in "lab mode" so the firmware shell accepts commands.~~ Answered in
@@ -1658,6 +1691,9 @@ left alone. `CommandFormat` is 7. `tests/volume_request_bytes.cpp` checks the by
 7. Volume management (11.26): what bit 0 of the create flags byte does; which way Dashboard
    gets the unique ID for an 8D; whether the LUN table in BAR1 changes without a restart after
    a create (it does not after a delete, and a reset returns failed drives to service: 11.26).
+8. Stalls (11.28): what macOS's own timeout on a READ or WRITE is (`IOTimeoutMS`, v0.35.0);
+   whether fewer requests on the device keep the firmware from pausing; whether the Drobo
+   tolerates Bus Master Enable being cleared under it; why macOS sent no SYNCHRONIZE CACHE.
 
 Items 2–3 are answered by a read-only probe: map both BARs, read the `DroboPort` header,
 capabilities and tables, and log them. That needs the host-BAR-ready write first (the only

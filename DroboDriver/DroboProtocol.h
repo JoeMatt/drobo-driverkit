@@ -428,4 +428,39 @@ DroboVolumePageRecord(const uint8_t * page, uint32_t length, uint32_t index, Dro
     return true;
 }
 
+// MARK: Stall policy (protocol notes 11.28)
+//
+// What the driver does about the oldest request the Drobo is holding. Here, and not in the
+// controller, so tests/stall_policy.cpp can check it without hardware.
+
+// How long the Drobo may hold a request before the driver gives up on the device. Under many
+// parallel small writes the 8D's firmware was seen to answer after 29.8 s (2026-12-31), and
+// the old 30 s limit turned such a pause into a dead controller. Giving up is final, so the
+// limit is generous: the same two minutes a volume or shell command gets.
+static const uint32_t kDroboTaskTimeoutMS = 120000;
+// While the oldest request on the device is older than this, nothing new is sent: a Drobo that
+// has fallen behind is not handed more work. Waiting tasks stay in the driver, where they are
+// safe to hold.
+static const uint32_t kDroboBackoffMS     = 5000;
+
+enum DroboStallAction
+{
+    kDroboStallCarryOn = 0,     // send more
+    kDroboStallHoldBack,        // keep waiting, send nothing new
+    kDroboStallGiveUp,          // final: fail everything, quarantine the device
+};
+
+// `oldestAgeMS` is the age of the oldest request on the device; `onDevice` is how many it holds.
+static inline DroboStallAction
+DroboStallActionFor(uint64_t oldestAgeMS, uint32_t onDevice)
+{
+    if (onDevice == 0) {
+        return kDroboStallCarryOn;
+    }
+    if (oldestAgeMS > kDroboTaskTimeoutMS) {
+        return kDroboStallGiveUp;
+    }
+    return oldestAgeMS > kDroboBackoffMS ? kDroboStallHoldBack : kDroboStallCarryOn;
+}
+
 #endif /* DroboProtocol_h */
